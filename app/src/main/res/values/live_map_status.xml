@@ -1,0 +1,11 @@
+<!-- The independent fork provides Dutch and English. Other locales fall back to English. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="live_map_open_car">Car connected. Open Live map in the car.</string>
+    <string name="live_map_ready">Live map is ready for images.</string>
+    <string name="live_map_write_error">Could not send the map image. Reopen Live map in the car.</string>
+    <string name="live_map_visibility">Sharing started. Android has not reported whether the shared content is visible.</string>
+    <string name="live_map_hidden">The shared app is hidden. Open the navigation app.</string>
+    <string name="live_map_wait_image">Shared content is visible. Waiting for the first image from Android.</string>
+    <string name="live_map_receiving">AAIdrive is receiving images from Android.</string>
+    <string name="live_map_paused">Image received. Sharing is paused until the navigation app is visible again.</string>
+</resources>

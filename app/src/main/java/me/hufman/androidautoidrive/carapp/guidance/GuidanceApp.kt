@@ -1,6 +1,9 @@
 package me.hufman.androidautoidrive.carapp.guidance
 
 import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import me.hufman.androidautoidrive.projection.MapOutput
 import de.bmw.idrive.BMWRemoting
 import de.bmw.idrive.BaseBMWRemotingClient
 import io.bimmergestalt.idriveconnectkit.IDriveConnection
@@ -37,7 +40,13 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 	private var inputReady = false
 	private var initialSelection = true
 	private var stateFocused = false // open() permits rendering before actual HMI focus
+	private val display = MutableStateFlow(MapOutput.CLOSED)
+	internal val output: StateFlow<MapOutput> = display
 	private var active = false
+		set(value) {
+			field = value
+			display.value = if (value) MapOutput.READY else MapOutput.CLOSED
+		}
 	private var disconnected = false
 	private val generation = java.util.concurrent.atomic.AtomicLong()
 
@@ -85,7 +94,8 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 				}
 				if (focused) refresh()
 			}
-			connection.rhmi_addHmiEventHandler(handle, IDENT, state.id, -1)
+			// Match MapApp's wildcard subscription; only accept our own state below.
+			connection.rhmi_addHmiEventHandler(handle, IDENT, -1, -1)
 
 			val am = connection.am_create("0", byteArrayOf(0, 0, 0, 0, 0, 2, 0, 0))
 			connection.am_addAppEventHandler(am, IDENT)
@@ -194,9 +204,15 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 			// Rendering may overlap a newer car-handler update, focus loss or teardown.
 			val bytes = render(width, height)
 			synchronized(connection) {
-				if ((active || clear) && !disconnected && request == generation.get()) image.value = bytes
+				if ((active || clear) && !disconnected && request == generation.get()) {
+					image.value = bytes
+					if (active) display.value = MapOutput.READY
+				}
 			}
 		} catch (e: Exception) {
+			synchronized(connection) {
+				if (active && !disconnected && request == generation.get()) display.value = MapOutput.ERROR
+			}
 			Log.w("GuidanceApp", "Could not update guidance image")
 		}
 	}
@@ -235,7 +251,14 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 		}
 
 		override fun rhmi_onHmiEvent(handle: Int?, ident: String?, componentId: Int?, eventId: Int?, args: MutableMap<*, *>?) {
-			if (componentId == state.id) state.onHmiEvent(eventId, args)
+			if (handle != this@GuidanceApp.handle || componentId != state.id || eventId != 1) return
+			// The library only reads Byte keys. Accept the same Int key, but never
+			// turn ambiguous or non-Boolean focus reports into permission to render.
+			val byteKey = 4.toByte()
+			val focused = args != null && if (args.containsKey(byteKey)) {
+				args[byteKey] == true && (!args.containsKey(4) || args[4] == true)
+			} else args[4] == true
+			state.onHmiEvent(eventId, mapOf(byteKey to focused))
 		}
 	}
 }

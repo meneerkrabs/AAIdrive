@@ -1,16 +1,26 @@
 package me.hufman.androidautoidrive.projection
 
 import android.graphics.Bitmap
+import kotlinx.coroutines.flow.*
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
+
+internal enum class MapOutput { OFFLINE, CLOSED, READY, ERROR }
 
 /** Synchronous replay, including null. Listeners should enqueue rendering, not block delivery. */
 object MapFrames {
 	@Volatile internal var owner: String? = null
 		private set
 
-	@Synchronized internal fun connect(): String {
+	// Keep only the active display's status flow, never a service or screen reference.
+	private val offline = MutableStateFlow(MapOutput.OFFLINE)
+	private val currentOutput = MutableStateFlow<StateFlow<MapOutput>>(offline)
+	@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+	internal val output: Flow<MapOutput> = currentOutput.flatMapLatest { it }
+
+	@Synchronized internal fun connect(output: StateFlow<MapOutput> = offline): String {
+		currentOutput.value = output
 		val id = java.util.UUID.randomUUID().toString()
 		owner = id
 		publish(null)
@@ -20,6 +30,7 @@ object MapFrames {
 	@Synchronized internal fun disconnect(id: String): Boolean {
 		if (id != owner) return false
 		owner = null
+		currentOutput.value = offline
 		publish(null)
 		return true
 	}

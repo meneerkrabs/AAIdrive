@@ -43,7 +43,7 @@ internal class LiveMapScreen(private val handler: Handler, private val hint: Str
 	}
 
 	fun attach(app: GuidanceApp) {
-		session = MapFrames.connect()
+		session = MapFrames.connect(app.output)
 		target = app
 		MapFrames.subscribe(receive)
 		RoadService.replay(session)

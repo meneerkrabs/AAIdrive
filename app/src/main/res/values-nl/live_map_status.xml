@@ -1,0 +1,10 @@
+<resources>
+    <string name="live_map_open_car">Auto verbonden. Open Livekaart in de auto.</string>
+    <string name="live_map_ready">Livekaart is klaar voor beeld.</string>
+    <string name="live_map_write_error">Kaartbeeld niet verzonden. Open Livekaart opnieuw in de auto.</string>
+    <string name="live_map_visibility">Delen gestart. Android heeft nog niet gemeld of de gedeelde inhoud zichtbaar is.</string>
+    <string name="live_map_hidden">De gedeelde app is niet zichtbaar. Open de navigatieapp.</string>
+    <string name="live_map_wait_image">De gedeelde inhoud is zichtbaar. Nog geen beeld van Android.</string>
+    <string name="live_map_receiving">AAIdrive ontvangt beeld van Android.</string>
+    <string name="live_map_paused">Beeld ontvangen. Delen is gepauzeerd tot de navigatieapp weer zichtbaar is.</string>
+</resources>

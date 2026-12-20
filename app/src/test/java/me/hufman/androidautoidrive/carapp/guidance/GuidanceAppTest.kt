@@ -9,6 +9,7 @@ import io.bimmergestalt.idriveconnectkit.android.security.SecurityAccess
 import io.bimmergestalt.idriveconnectkit.rhmi.RHMIComponent
 import io.bimmergestalt.idriveconnectkit.rhmi.RHMIProperty.PropertyId
 import me.hufman.androidautoidrive.MockBMWRemotingServer
+import me.hufman.androidautoidrive.projection.MapOutput
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -140,6 +141,36 @@ class GuidanceAppTest {
 		attach()
 		focus(true)
 		ignored()
+	}
+
+	@Test fun idleCardCanAppearBeforeAnyFocusAndANumericFocusKeyRestoresUpdates() {
+		// The initial empty card is allowed before focus. A live frame is not.
+		app.refresh(clear = true)
+		assertEquals(MapOutput.CLOSED, app.output.value)
+		val idle = frame
+		frame = byteArrayOf(21)
+		app.refresh()
+		assertArrayEquals(idle, sent)
+		client.rhmi_onHmiEvent(1, "", 19, 1, mapOf(4 to true))
+		assertEquals(MapOutput.READY, app.output.value)
+		assertArrayEquals("The explicit focus signal must replace the idle card", frame, sent)
+		client.rhmi_onHmiEvent(1, "", 19, 1, mapOf(4 to false))
+		assertEquals(MapOutput.CLOSED, app.output.value)
+		frame = byteArrayOf(22)
+		app.refresh()
+		assertArrayEquals(byteArrayOf(21), sent)
+	}
+
+	@Test fun unrelatedFocusNeverEnablesMapImages() {
+		app.refresh(clear = true)
+		frame = byteArrayOf(23)
+		client.rhmi_onHmiEvent(2, "", 19, 1, mapOf(4.toByte() to true))
+		client.rhmi_onHmiEvent(1, "", 132, 1, mapOf(4 to true))
+		client.rhmi_onHmiEvent(1, "", 19, 1, mapOf(4 to "true"))
+		client.rhmi_onHmiEvent(1, "", 19, 1, mapOf(4.toByte() to false, 4 to true))
+		client.rhmi_onHmiEvent(1, "", 19, 1, mapOf(4.toByte() to true, 4 to false))
+		app.refresh()
+		assertArrayEquals(byteArrayOf(10), sent)
 	}
 
 	@Test fun navigationEntryOpensOnlyOnExplicitStart() {

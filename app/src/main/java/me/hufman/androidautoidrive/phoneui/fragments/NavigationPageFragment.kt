@@ -6,6 +6,11 @@ import me.hufman.androidautoidrive.road.RoadService
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.widget.Button
+import android.widget.TextView
+import androidx.lifecycle.asLiveData
+import me.hufman.androidautoidrive.projection.CaptureStatus
+import me.hufman.androidautoidrive.projection.MapFrames
+import me.hufman.androidautoidrive.projection.MapOutput
 import androidx.activity.result.contract.ActivityResultContracts
 import me.hufman.androidautoidrive.drive.PhoneRoute
 import me.hufman.androidautoidrive.projection.MapProjectionService
@@ -45,7 +50,7 @@ class NavigationPageFragment: Fragment() {
 		val consent = result.data
 		if (Build.VERSION.SDK_INT >= 34 && result.resultCode == Activity.RESULT_OK && consent != null) {
 			try {
-				if (owner == null || owner != me.hufman.androidautoidrive.projection.MapFrames.owner) {
+				if (owner == null || owner != MapFrames.owner) {
 					Toast.makeText(requireContext(), R.string.live_map_connect, Toast.LENGTH_LONG).show()
 				} else MapProjectionService.start(requireContext(), consent, owner)
 			} catch (_: RuntimeException) {
@@ -59,6 +64,27 @@ class NavigationPageFragment: Fragment() {
 		val manager = requireContext().getSystemService(MediaProjectionManager::class.java) ?: return
 		root.findViewById<View>(R.id.liveMapPanel).visibility = View.VISIBLE
 		val button = root.findViewById<Button>(R.id.liveMap)
+		val car = root.findViewById<TextView>(R.id.liveMapOutput)
+		MapFrames.output.asLiveData().observe(viewLifecycleOwner) { output ->
+			car.setText(when (output) {
+				MapOutput.OFFLINE -> R.string.live_map_connect
+				MapOutput.CLOSED -> R.string.live_map_open_car
+				MapOutput.READY -> R.string.live_map_ready
+				MapOutput.ERROR -> R.string.live_map_write_error
+			})
+		}
+		val capture = root.findViewById<TextView>(R.id.liveMapCapture)
+		MapProjectionService.captureStatus.observe(viewLifecycleOwner) { status ->
+			capture.visibility = if (status == CaptureStatus.OFF) View.GONE else View.VISIBLE
+			when (status) {
+				CaptureStatus.WAITING_VISIBILITY -> capture.setText(R.string.live_map_visibility)
+				CaptureStatus.HIDDEN -> capture.setText(R.string.live_map_hidden)
+				CaptureStatus.WAITING_FRAME -> capture.setText(R.string.live_map_wait_image)
+				CaptureStatus.RECEIVING -> capture.setText(R.string.live_map_receiving)
+				CaptureStatus.PAUSED -> capture.setText(R.string.live_map_paused)
+				CaptureStatus.OFF -> capture.text = null
+			}
+		}
 		MapProjectionService.active.observe(viewLifecycleOwner) { sharing ->
 			button.setText(if (sharing) R.string.live_map_stop else R.string.live_map_action)
 		}
@@ -66,7 +92,7 @@ class NavigationPageFragment: Fragment() {
 			if (RoadService.active) Toast.makeText(requireContext(), R.string.road_busy, Toast.LENGTH_LONG).show()
 			else if (MapProjectionService.active.value == true) MapProjectionService.stop(requireContext())
 			else try {
-				val owner = me.hufman.androidautoidrive.projection.MapFrames.owner
+				val owner = MapFrames.owner
 				if (owner == null) {
 					Toast.makeText(requireContext(), R.string.live_map_connect, Toast.LENGTH_LONG).show()
 					return@setOnClickListener
@@ -76,7 +102,7 @@ class NavigationPageFragment: Fragment() {
 					.setMessage(R.string.live_map_warning)
 					.setNegativeButton(android.R.string.cancel, null)
 					.setPositiveButton(android.R.string.ok) { _, _ ->
-						if (isResumed && owner == me.hufman.androidautoidrive.projection.MapFrames.owner) {
+						if (isResumed && owner == MapFrames.owner) {
 							shareSession = owner
 							try {
 								shareMap.launch(manager.createScreenCaptureIntent())

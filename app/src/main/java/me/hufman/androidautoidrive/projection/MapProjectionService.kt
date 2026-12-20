@@ -17,6 +17,9 @@ import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import me.hufman.androidautoidrive.R
 
+/** Diagnostics only. A running virtual display does not imply usable pixels. */
+internal enum class CaptureStatus { OFF, WAITING_VISIBILITY, HIDDEN, WAITING_FRAME, RECEIVING, PAUSED }
+
 @RequiresApi(34)
 class MapProjectionService: Service() {
 	companion object {
@@ -25,6 +28,8 @@ class MapProjectionService: Service() {
 		private const val CONSENT = "consent"
 		private val running = MutableLiveData(false)
 		val active: LiveData<Boolean> = running
+		private val status = MutableLiveData(CaptureStatus.OFF)
+		internal val captureStatus: LiveData<CaptureStatus> = status
 
 		/** Only pass fresh RESULT_OK data from the system picker, while the activity is visible. */
 		fun start(context: Context, data: Intent, owner: String) {
@@ -50,6 +55,7 @@ class MapProjectionService: Service() {
 	private var reader: ImageReader? = null
 	private var session = ""
 	private var visible = false
+	private var received = false
 	private var closed = false
 	private var registered = false
 	private var size = 1 to 1
@@ -76,7 +82,9 @@ class MapProjectionService: Service() {
 		override fun onStop() = finishSharing()
 
 		override fun onCapturedContentVisibilityChanged(isVisible: Boolean) {
-			if (closed || visible == isVisible) return
+			if (closed) return
+			if (!isVisible) status.value = if (received) CaptureStatus.PAUSED else CaptureStatus.HIDDEN
+			if (visible == isVisible) return
 			visible = isVisible
 			updateSurface()
 		}
@@ -115,6 +123,7 @@ class MapProjectionService: Service() {
 				val initial = newReader()
 				display = checkNotNull(capture.createVirtualDisplay("MapProjection", size.first, size.second,
 						density, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, initial.surface, null, main))
+				status.value = CaptureStatus.WAITING_VISIBILITY
 				running.value = true
 			} catch (_: RuntimeException) {
 				finishSharing()
@@ -147,6 +156,7 @@ class MapProjectionService: Service() {
 			invalidateReader()
 			target.resize(size.first, size.second, density)
 			target.surface = newReader().surface
+			if (visible) status.value = CaptureStatus.WAITING_FRAME
 		} catch (_: RuntimeException) {
 			finishSharing()
 		}
@@ -180,7 +190,12 @@ class MapProjectionService: Service() {
 			main.post {
 				// Reader identity is the generation fence for resize, hide and shutdown.
 				if (reader === source && visible) {
-					if (!unlocked() || !MapFrames.send(session, bitmap)) finishSharing()
+					if (!unlocked() || !MapFrames.send(session, bitmap)) {
+						finishSharing()
+					} else if (status.value != CaptureStatus.RECEIVING) {
+						received = true
+						status.value = CaptureStatus.RECEIVING
+					}
 				}
 			}
 		} catch (_: RuntimeException) {
@@ -209,6 +224,7 @@ class MapProjectionService: Service() {
 		closed = true
 		main.removeCallbacks(checkLock)
 		invalidateReader()
+		status.value = CaptureStatus.OFF
 		running.value = false
 		if (registered) unregisterReceiver(screenOff)
 		runCatching { display?.release() }

@@ -154,6 +154,10 @@
             <View style="@style/Divider" />
             <Button android:id="@+id/liveMap" android:text="@string/live_map_action"
                 android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <TextView android:id="@+id/liveMapOutput" android:textStyle="bold"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <TextView android:id="@+id/liveMapCapture" android:visibility="gone"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
             <TextView android:text="@string/live_map_tip"
                 android:layout_width="match_parent" android:layout_height="wrap_content" />
         </LinearLayout>
