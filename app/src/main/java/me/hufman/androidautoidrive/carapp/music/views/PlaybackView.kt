@@ -345,10 +345,10 @@ class PlaybackView(val state: RHMIState, val controller: MusicController, val ca
 
 		// Redraw these in the background, for AudioHmiState's global metadata
 		if (state is RHMIState.AudioHmiState) {
-			if (displayedSong != controller.getMetadata() ||
-					displayedConnected != controller.isConnected()) {
+			val song = playbackMetadata(controller.getQueue()?.songs)
+			if (songChanged(song)) {
 				try {
-					redrawSong()
+					redrawSong(song)
 				} catch (e: IOException) {
 					// something went wrong during background update
 					// sometimes seen when updating the AudioHmiState Playlist model
@@ -378,14 +378,15 @@ class PlaybackView(val state: RHMIState, val controller: MusicController, val ca
 		if (displayedApp != controller.currentAppInfo) {
 			redrawApp()
 		}
-		if (displayedSong != controller.getMetadata() ||
-				displayedConnected != controller.isConnected()) {
-			redrawSong()
+		val queue = controller.getQueue()?.songs
+		val song = playbackMetadata(queue)
+		if (songChanged(song)) {
+			redrawSong(song)
 		} else {
 			redrawLongTitles()
 		}
 		redrawPosition()
-		redrawQueueButton()
+		queueToolbarButton.setEnabled(!queue.isNullOrEmpty())
 		redrawShuffleButton()
 		redrawRepeatButton()
 		redrawActions()
@@ -406,13 +407,32 @@ class PlaybackView(val state: RHMIState, val controller: MusicController, val ca
 	private fun redrawApp() {
 		val app = controller.currentAppInfo ?: return
 		appTitleModel.value = app.name
-		val image = graphicsHelpers.compress(app.icon, 48, 48)
-		appLogoModel?.value = image
+		appLogoModel?.value = graphicsHelpers.compress(PlaybackLogo(app.icon, app.name), 200, 50)
 		displayedApp = app
 	}
 
-	private fun redrawSong() {
-		val song = controller.getMetadata()
+	private fun playbackMetadata(queue: List<MusicMetadata>?): MusicMetadata? {
+		val song = controller.getMetadata() ?: return null
+		if (song.queueId == null || song.queueId < 0 || song.title.isNullOrBlank()) return song
+		val missingArt = song.coverArt == null && song.coverArtUri.isNullOrBlank()
+		val missingArtist = song.artist.isNullOrBlank() || song.artist == song.title
+		if (!missingArt && !missingArtist && !song.album.isNullOrBlank()) return song
+		// A queue can lag behind a track change. Never match by title or index alone.
+		val entry = queue?.firstOrNull { it.queueId == song.queueId && it.title == song.title } ?: return song
+		return MusicMetadata.copy(song,
+			coverArt = if (missingArt) entry.coverArt ?: entry.icon else null,
+			artist = if (missingArtist) entry.artist else null,
+			album = if (song.album.isNullOrBlank()) entry.album else null)
+	}
+
+	private var displayedBitmap = false
+	private fun songChanged(song: MusicMetadata?): Boolean {
+		// Some controllers populate the bitmap on the same metadata object asynchronously.
+		return displayedSong != song || displayedConnected != controller.isConnected() ||
+				displayedBitmap != (song?.coverArt != null)
+	}
+
+	private fun redrawSong(song: MusicMetadata?) {
 
 		val artistTitle = if (controller.isConnected()) {
 			UnicodeCleaner.clean(song?.artist ?: "")
@@ -459,6 +479,7 @@ class PlaybackView(val state: RHMIState, val controller: MusicController, val ca
 		// update the audio state playlist
 		redrawAudiostatePlaylist(trackTitle)
 
+		displayedBitmap = songCoverArt != null
 		displayedSong = song
 		displayedConnected = controller.isConnected()
 	}
@@ -485,11 +506,6 @@ class PlaybackView(val state: RHMIState, val controller: MusicController, val ca
 		} else {
 			albumArtSmallComponent?.setVisible(false)
 		}
-	}
-
-	private fun redrawQueueButton() {
-		val queue = controller.getQueue()?.songs
-		queueToolbarButton.setEnabled(queue?.isNotEmpty() == true)
 	}
 
 	private fun redrawActions() {
@@ -566,7 +582,13 @@ class PlaybackView(val state: RHMIState, val controller: MusicController, val ca
 			isBuffering = progress.isBuffering
 			redrawAudiostatePlaylist(displayedSong?.title ?: "")
 		}
-		if (state is RHMIState.AudioHmiState && progress.maximumPosition <= 0) {
+		if (progress.isBuffering) {
+			// Use only the confirmed position, not elapsed wall time while loading.
+			val duration = progress.maximumPosition
+			gaugeModel.value = if (duration > 0) (100 * progress.lastPosition.coerceIn(0, duration) / duration).toInt() else 0
+			currentTimeModel.value = "--:--"
+			maximumTimeModel.value = if (duration > 0) formatTime(duration) else ""
+		} else if (state is RHMIState.AudioHmiState && progress.maximumPosition <= 0) {
 			// hide the progress bar from the sidebar
 			gaugeModel.value = 0
 			currentTimeModel.value = ""

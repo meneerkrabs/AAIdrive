@@ -158,6 +158,10 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 	}
 
 	// create the Custom Actions during client creation, so that the language is loaded
+	val CUSTOM_ACTION_PAUSE = CustomAction("com.spotify.music", "PAUSE", context.getString(R.string.spotify_pause) ?: "Pause",
+			android.R.drawable.ic_media_pause, context.getDrawable(android.R.drawable.ic_media_pause), null, null)
+	val CUSTOM_ACTION_RESUME = CustomAction("com.spotify.music", "RESUME", context.getString(R.string.spotify_resume) ?: "Resume",
+			android.R.drawable.ic_media_play, context.getDrawable(android.R.drawable.ic_media_play), null, null)
 	val CUSTOM_ACTION_TURN_REPEAT_ALL_ON = CustomAction.fromSpotify("TURN_REPEAT_ALL_ON",
 			context.getDrawable(R.drawable.spotify_repeat_off))
 	val CUSTOM_ACTION_TURN_REPEAT_ONE_ON = CustomAction.fromSpotify("TURN_REPEAT_ONE_ON",
@@ -324,13 +328,11 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 						loadAndUpdateTemporaryPlaylistState(artistSongsStateJson, queueItems)
 					}
 
-					if (temporaryPlaylistState == null) {
-						Log.e(TAG, "Error creating artist songs playlist for artist ${currentPlayerContext.title}, falling back to app remote API")
-						createQueueMetadataWithAppRemote(currentPlayerContext)
-						return@launch
-					}
 				}
-
+				if (temporaryPlaylistState == null) {
+					createQueueMetadataWithAppRemote(currentPlayerContext)
+					return@launch
+				}
 				saveTemporaryPlaylistState(temporaryPlaylistState, artistSongsTemporaryPlaylistStateKey)
 
 				callback?.invoke(this@SpotifyAppController)
@@ -352,9 +354,6 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 			val queueItems = webApi.getLikedSongs(this@SpotifyAppController) ?: emptyList()
 			ensureActive()
 			if (queueItems.isNotEmpty()) {
-				queueMetadata = QueueMetadata(currentPlayerContext.title, null, queueItems)
-				onQueueLoaded?.invoke()
-
 				val likedSongsTemporaryPlaylistStateKey = AppSettings.KEYS.SPOTIFY_LIKED_SONGS_PLAYLIST_STATE
 				val likedSongsStateJson = appSettings[likedSongsTemporaryPlaylistStateKey]
 
@@ -363,7 +362,13 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 					createTemporaryPlaylistState(SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME, queueItems)
 				} else {
 					Log.d(TAG, "Found previous liked songs state.")
-					loadAndUpdateTemporaryPlaylistState(likedSongsStateJson, queueItems)
+					val state = gson.fromJson(likedSongsStateJson, TemporaryPlaylistState::class.java)
+					// The cached hash describes the source, not the current order on Spotify.
+					if (state.hashCode == queueItems.hashCode().toString() && matchesLikedSongs(state.playlistUri, queueItems) != true) {
+						null
+					} else {
+						loadAndUpdateTemporaryPlaylistState(likedSongsStateJson, queueItems)
+					}
 				}
 				if (temporaryPlaylistState == null) {
 					Log.e(TAG, "Error creating liked songs playlist, falling back to app remote API")
@@ -371,6 +376,7 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 					return@launch
 				}
 
+				ensureActive()
 				saveTemporaryPlaylistState(temporaryPlaylistState, likedSongsTemporaryPlaylistStateKey)
 
 				callback?.invoke(this@SpotifyAppController)
@@ -387,13 +393,20 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 	 */
 	private suspend fun createTemporaryPlaylistState(playlistName: String, queueItems: List<MusicMetadata>): TemporaryPlaylistState? {
 		val queueItemsHashCode = queueItems.hashCode().toString()
-		val existingPlaylistUri = webApi.getPlaylistUri(playlistName)
+		val lookup = webApi.getPlaylistUri(playlistName) ?: return null
+		// A partial upload and a user's playlist are indistinguishable. Only reuse exact
+		// matches (read-only); create a fresh playlist on confirmed mismatch, not read failure.
+		val existingPlaylistUri = lookup.match?.takeIf {
+			playlistName != SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME || (matchesLikedSongs(it.uri, queueItems) ?: return null)
+		}
 		val playlistUri: String
 		val playlistId: String
 		if (existingPlaylistUri == null) {
-			Log.d(TAG, "No user playlist for $playlistName found, creating a new one.")
+			Log.d(TAG, "No reusable playlist for $playlistName found, creating a new one.")
+			currentCoroutineContext().ensureActive()
 			val uri = webApi.createPlaylist(playlistName, L.MUSIC_TEMPORARY_PLAYLIST_DESCRIPTION) ?: return null
-			webApi.addSongsToPlaylist(uri.id, queueItems)
+			currentCoroutineContext().ensureActive()
+			if (webApi.addSongsToPlaylist(uri.id, queueItems) == null) return null
 			playlistUri = uri.uri
 			playlistId = uri.id
 		} else {
@@ -402,7 +415,9 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 			playlistId = existingPlaylistUri.id
 		}
 
-		val temporaryPlaylistState = TemporaryPlaylistState(queueItemsHashCode, playlistUri, playlistId, currentPlayerContext.title, currentPlayerContext.uri)
+		// A name match alone never grants permission to edit an existing playlist.
+		val temporaryPlaylistState = TemporaryPlaylistState(queueItemsHashCode, playlistUri, playlistId,
+				currentPlayerContext.title, currentPlayerContext.uri, readOnly = existingPlaylistUri != null)
 
 		currentCoroutineContext().ensureActive()
 		val sourceUri = currentPlayerContext.uri
@@ -412,7 +427,7 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 		queueMetadata = QueueMetadata(currentPlayerContext.title, null, queueItems, coverArt, currentPlayerContext.uri)
 		onQueueLoaded?.invoke()
 
-		if (coverArt != null) {
+		if (coverArt != null && !temporaryPlaylistState.readOnly) {
 			val coverArtBase64 = Base64.encodeToString(Utils.compressBitmapJpg(coverArt, 85), Base64.NO_WRAP)
 			webApi.setPlaylistImage(playlistId, coverArtBase64)
 		}
@@ -420,18 +435,24 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 		return temporaryPlaylistState
 	}
 
+	private suspend fun matchesLikedSongs(uri: String, songs: List<MusicMetadata>): Boolean? {
+		val remoteSongs = webApi.getPlaylistSongs(this, uri) ?: return null
+		return remoteSongs.size == songs.size && songs.indices.all { remoteSongs[it].mediaId == songs[it].mediaId }
+	}
+
 	/**
 	 * Loads a [TemporaryPlaylistState] from its serialized JSON string. If the state of the
 	 * deserialized [TemporaryPlaylistState] is not valid then its contents and hash code will be
 	 * updated.
 	 */
-	private suspend fun loadAndUpdateTemporaryPlaylistState(temporaryPlaylistStateJson: String, queueItems: List<MusicMetadata>): TemporaryPlaylistState {
+	private suspend fun loadAndUpdateTemporaryPlaylistState(temporaryPlaylistStateJson: String, queueItems: List<MusicMetadata>): TemporaryPlaylistState? {
 		val queueItemsHashCode = queueItems.hashCode().toString()
 		val temporaryPlaylistState = gson.fromJson(temporaryPlaylistStateJson, TemporaryPlaylistState::class.java)
 
 		if (queueItemsHashCode != temporaryPlaylistState.hashCode) {
+			if (temporaryPlaylistState.readOnly) return null
 			Log.d(TAG, "Previous temporary playlist state is no longer valid, updating temporary playlist contents and writing new hash code.")
-			webApi.replacePlaylistSongs(temporaryPlaylistState.playlistId, queueItems)
+			if (webApi.replacePlaylistSongs(temporaryPlaylistState.playlistId, queueItems) == null) return null
 			temporaryPlaylistState.hashCode = queueItemsHashCode
 
 			if (currentPlayerContext.uri != temporaryPlaylistState.playlistUri) {
@@ -638,6 +659,8 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 
 	override fun customAction(action: CustomAction) {
 		when (action) {
+			CUSTOM_ACTION_PAUSE -> if (connected && currentTrack != null) pause()
+			CUSTOM_ACTION_RESUME -> if (connected && currentTrack != null) remote.playerApi.resume()
 			CUSTOM_ACTION_TURN_REPEAT_ALL_ON -> remote.playerApi.setRepeat(Repeat.ALL)
 			CUSTOM_ACTION_TURN_REPEAT_ONE_ON -> remote.playerApi.setRepeat(Repeat.ONE)
 			CUSTOM_ACTION_TURN_REPEAT_ONE_OFF -> remote.playerApi.setRepeat(Repeat.OFF)
@@ -676,6 +699,9 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 
 	override fun getCustomActions(): List<CustomAction> {
 		val actions = LinkedList<CustomAction>()
+		if (connected && currentTrack != null) {
+			actions.add(if (position.isPaused) CUSTOM_ACTION_RESUME else CUSTOM_ACTION_PAUSE)
+		}
 
 		// Needed for when the repeat button isn't supported by the hmiState
 		if (getRepeatMode() == RepeatMode.ALL) {
@@ -743,8 +769,9 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 	override suspend fun browse(directory: MusicMetadata?): List<MusicMetadata> {
 		val isArtistDirectory: (MusicMetadata?) -> Boolean = {it?.mediaId?.contains(":artists:") == true}
 		if (directory?.mediaId == null) {
-			val results = remote.contentApi.getRecommendedContentItems("default").awaitRemote()
-			val items = results?.items?.filterNotNull()?.toMutableList() ?: return emptyList()
+			suspend fun recommendations() = remote.contentApi.getRecommendedContentItems("default").awaitRemote()?.items?.filterNotNull().orEmpty()
+			val items = recommendations().ifEmpty { recommendations() }.toMutableList()
+			if (items.isEmpty()) return includedRootEntries.map { SpotifyMusicMetadata.fromBrowseItem(this, it) }
 			includedRootEntries.fastForEachReverse { item ->
 				if (items.isNotEmpty() && items.none { it.id == item.id || item.alternativeIds.contains(it.id) }) {
 					items.add(1, item)  // add at #1 because #0 is recently-played
@@ -778,12 +805,8 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 		}
 	}
 
-	override suspend fun search(query: String): List<MusicMetadata> {
-		val deferred = CompletableDeferred<List<MusicMetadata>>()
-		GlobalScope.launch(defaultDispatcher) {
-			deferred.complete(webApi.searchForQuery(this@SpotifyAppController, query) ?: emptyList())
-		}
-		return deferred.await()
+	override suspend fun search(query: String): List<MusicMetadata> = withContext(defaultDispatcher) {
+		webApi.searchForQuery(this@SpotifyAppController, query).orEmpty()
 	}
 
 	override fun subscribe(callback: (MusicAppController) -> Unit) {

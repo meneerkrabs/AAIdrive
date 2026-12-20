@@ -42,7 +42,9 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 	val TAG = "NotificationParser"
 
 	companion object {
-		private val NAVIGATION_PACKAGES = setOf("com.google.android.apps.maps", "com.waze", "nl.flitsmeister")
+		private val NAVIGATION_PACKAGES = setOf("com.google.android.apps.maps", "com.waze", "nl.flitsmeister",
+				"pl.neptis.yanosik.mobi.android")
+		private const val MESSAGING_STYLE = "android.app.Notification\$MessagingStyle"
 
 		fun getInstance(context: Context): NotificationParser {
 			val notificationManager = context.getSystemService(NotificationManager::class.java)
@@ -104,8 +106,17 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 				.filter { it.isNotEmpty() }.distinct()
 	}
 
+	private fun notificationTitle(extras: Bundle): String? {
+		val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+		if (title.isNullOrBlank() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+				extras.getString(Notification.EXTRA_TEMPLATE) == MESSAGING_STYLE) {
+			return extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.takeIf { it.isNotBlank() }
+		}
+		return title
+	}
+
 	private fun summarizeContent(sbn: StatusBarNotification): CarNotification {
-		var title:String? = null
+		var title = notificationTitle(sbn.notification.extras)
 		var text:String? = null
 		var summary:String? = null
 		val extras = sbn.notification.extras
@@ -124,7 +135,6 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 		}
 
 		// get the main title and text
-		extras.getCharSequence(Notification.EXTRA_TITLE)?.let { title = it.toString() }
 		extras.getCharSequence(Notification.EXTRA_TEXT)?.let { text = it.toString() }
 
 		// full expanded view, like an email body
@@ -168,9 +178,9 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 
 		// some extra handling for special notifications
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-				extras.getString(Notification.EXTRA_TEMPLATE) == "android.app.Notification\$MessagingStyle") {
+				extras.getString(Notification.EXTRA_TEMPLATE) == MESSAGING_STYLE) {
 			val parsed = summarizeMessagingNotification(sbn)
-			text = parsed.text
+			if (parsed.text.isNotBlank()) text = parsed.text
 			parsed.icon?.let { phoneAppResources.getIconDrawable(it) }?.also {
 				icon = it
 				sidePicture = it
@@ -225,7 +235,7 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 		val appIcon = phoneAppResources.getIconDrawable(sbn.notification.smallIcon)
 		val smallIcon = phoneAppResources.getIconDrawable(sbn.notification.smallIcon)
 		val extras = sbn.notification.extras
-		val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: ""
+		val title = notificationTitle(extras).orEmpty()
 
 		val customViewTemplate = sbn.notification.getContentView() ?: return null
 		val customView = try {
@@ -298,7 +308,7 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 		if (isNavigation(sbn)) {
 			return sbn.notification.getContentView() != null || navigationLines(sbn.notification.extras).isNotEmpty()
 		}
-		return sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE) != null &&
+		return notificationTitle(sbn.notification.extras) != null &&
 				(sbn.isClearable || sbn.notification.actions?.isNotEmpty() == true || sbn.notification.getContentView() != null)
 	}
 }

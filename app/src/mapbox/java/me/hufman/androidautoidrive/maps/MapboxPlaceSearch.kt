@@ -71,11 +71,11 @@ class MapboxPlaceSearch(val searchEngine: MapboxGeocoding.Builder, val locationP
 		val search = searchEngine.query(query).build()
 		search.enqueueCall(object: Callback<GeocodingResponse> {
 			override fun onResponse(call: Call<GeocodingResponse>, response: Response<GeocodingResponse>) {
-				val resultPlaces = response.body()?.features()?.map {
-//					println(it)
-					MapResult(it, latLong)
-				} ?: emptyList()
-				results.complete(resultPlaces)
+				val features = response.body()?.features().orEmpty()
+				val places = features.map { MapResult(it, latLong) }
+				// Don't replace relevance ranking for addresses and mixed search suggestions.
+				val nearby = latLong != null && features.all { it.placeType()?.contains("poi") == true }
+				results.complete(if (nearby) places.sortedBy { it.distanceKm ?: Float.POSITIVE_INFINITY } else places)
 			}
 
 			override fun onFailure(call: Call<GeocodingResponse>, t: Throwable) {

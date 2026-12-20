@@ -9,6 +9,8 @@ import io.bimmergestalt.idriveconnectkit.RHMIDimensions
 import io.bimmergestalt.idriveconnectkit.SidebarRHMIDimensions
 import me.hufman.androidautoidrive.AppSettings
 import me.hufman.androidautoidrive.BuildConfig
+import me.hufman.androidautoidrive.CarInformation
+import me.hufman.androidautoidrive.CarInformationObserver
 import me.hufman.androidautoidrive.MutableAppSettingsObserver
 import me.hufman.androidautoidrive.carapp.FullImageConfig
 import me.hufman.androidautoidrive.carapp.music.MusicAppMode
@@ -90,10 +92,23 @@ class MapAppMode(val fullDimensions: RHMIDimensions,
 	val distanceUnits: CDSVehicleUnits.Distance
 		get() = CDSVehicleUnits.fromCdsProperty(cdsData[CDSProperty.VEHICLE_UNITS]).distanceUnits
 
-	// toggleable settings
-	val settings = listOfNotNull(
-			// only show the Widescreen option if the car screen is wide
-			if (fullDimensions.rhmiWidth >= 1000)        // RHMIDimensions widescreen cut-off
+	// EntryEvo ID5 firmware can freeze on large frames, including units reporting ID6L.
+	// Keep the guard local to this session, not the shared phone preference.
+	private fun isEntryEvo(capabilities: Map<String, String>) = capabilities["hmi.version"]
+			?.startsWith("EntryEvo_ID5", ignoreCase = true) == true
+	private val initiallyNarrow = isEntryEvo(CarInformation.currentCapabilities)
+	private val narrowOnly get() = initiallyNarrow || CarInformation.currentCapabilities.let {
+		it.isEmpty() || isEntryEvo(it)
+	}
+
+	private val observer = CarInformationObserver()
+	fun observeCapabilities(refresh: (() -> Unit)?) {
+		observer.callback = { refresh?.invoke() }
+		refresh?.invoke() // discovery may have finished during widget setup
+	}
+
+	val settings get() = listOfNotNull(
+			if (!narrowOnly && fullDimensions.rhmiWidth >= 1000)
 				AppSettings.KEYS.MAP_WIDESCREEN else null
 			) + MapToggleSettings.settings + listOfNotNull(
 			// add the Mapbox style toggle if it is filled in
@@ -109,7 +124,7 @@ class MapAppMode(val fullDimensions: RHMIDimensions,
 	override val rhmiDimensions = appDimensions
 
 	val isWidescreen: Boolean
-		get() = appSettings[AppSettings.KEYS.MAP_WIDESCREEN].toBoolean()
+		get() = !narrowOnly && appSettings[AppSettings.KEYS.MAP_WIDESCREEN].toBoolean()
 	override val invertScroll: Boolean
 		get() = appSettings[AppSettings.KEYS.MAP_INVERT_SCROLL].toBoolean()
 

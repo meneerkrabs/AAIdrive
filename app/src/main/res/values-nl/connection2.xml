@@ -1,0 +1,10 @@
+<resources>
+    <string name="connection_spp_unknown">Bluetooth-profiel voor Apps niet gevonden. Controleer Apps in het koppelmenu.</string>
+    <string name="connection_check_id7">Bluetooth-profiel voor Apps niet gevonden. Controleer Apps in het koppelmenu. Heeft je BMW iDrive 7 (Live Cockpit Professional)? Gebruik dan Android Auto als dat beschikbaar is.</string>
+    <string name="connection_id7_reported">De auto meldt BMW iDrive 7.</string>
+    <string name="connection_app_conflict">Er zijn twee apps van hetzelfde automerk geïnstalleerd. Gebruik er bij stilstand één tegelijk. Stop als het infotainmentsysteem opnieuw opstart.</string>
+    <string name="connection_usb_waiting">USB-accessoire gevonden, maar de Apps-verbinding ontbreekt. Controleer bij stilstand Apps in de auto en open de app van het automerk. Test één verbinding tegelijk.</string>
+    <string name="connection_mini_nearby">Controleer de toestemming voor apparaten in de buurt voor de MINI-app en daarna Apps in de auto.</string>
+    <string name="connection_bmw_nearby">Controleer de toestemming voor apparaten in de buurt voor My BMW en daarna Apps in de auto.</string>
+    <string name="connection_usb_unknown">USB verbonden. Bestandsoverdracht en de accessoiremodus van de auto zijn niet gedetecteerd.</string>
+</resources>

@@ -3,6 +3,8 @@ package me.hufman.androidautoidrive.notifications
 import android.app.Notification
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
+import android.service.notification.NotificationListenerService
 
 class CarNotification(val packageName: String, val key: String,     // main identifier
                       val appName: String,          // the app name to show
@@ -17,15 +19,25 @@ class CarNotification(val packageName: String, val key: String,     // main iden
                       val soundUri: Uri?,           // any custom audio clip
                       val isNavigation: Boolean = false
 ) {
-	data class Action(val name: CharSequence, val supportsReply: Boolean, val suggestedReplies: List<CharSequence>) {
+	// Ranking updates can arrive after posting. They never change popup identity.
+	@Volatile var smartReplies: List<String> = emptyList()
+		private set
+
+	fun updateSmartReplies(ranking: NotificationListenerService.Ranking?) {
+		smartReplies = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && actions.any { it.allowGeneratedReplies }) {
+			ranking?.smartReplies.orEmpty().map { it.toString() }
+		} else emptyList()
+	}
+
+	data class Action(val name: CharSequence, val supportsReply: Boolean, val suggestedReplies: List<CharSequence>,
+	                  val allowGeneratedReplies: Boolean = false) {
 		companion object {
 			fun parse(action: Notification.Action): Action {
 				val remoteInputs = action.remoteInputs ?: emptyArray()
-				return Action(action.title,
-						remoteInputs.any { it.allowFreeFormInput },
-						remoteInputs.flatMap {
-							it.choices?.toList() ?: emptyList()
-						})
+				val supportsReply = remoteInputs.any { it.allowFreeFormInput }
+				return Action(action.title, supportsReply,
+						remoteInputs.flatMap { it.choices?.toList().orEmpty() },
+						supportsReply && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && action.allowGeneratedReplies)
 			}
 		}
 	}

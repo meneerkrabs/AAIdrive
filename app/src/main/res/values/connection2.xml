@@ -1,0 +1,10 @@
+<resources>
+    <string name="connection_spp_unknown">Bluetooth Apps profile not detected. Check Apps in the pairing menu.</string>
+    <string name="connection_check_id7">Bluetooth Apps profile not detected. Check Apps in the pairing menu. If your BMW has iDrive 7 (Live Cockpit Professional), use Android Auto where available.</string>
+    <string name="connection_id7_reported">The car reports BMW iDrive 7.</string>
+    <string name="connection_app_conflict">Two companion apps for the same brand are installed. While parked, use only one at a time. Stop if the head unit restarts.</string>
+    <string name="connection_usb_waiting">USB accessory detected, but the Apps connection is missing. While parked, check Apps in the car and open the companion app. Test one connection at a time.</string>
+    <string name="connection_mini_nearby">Check the Nearby devices permission for the MINI app, then check Apps in the car.</string>
+    <string name="connection_bmw_nearby">Check the Nearby devices permission for My BMW, then check Apps in the car.</string>
+    <string name="connection_usb_unknown">USB connected. File transfer and car accessory modes have not been detected.</string>
+</resources>

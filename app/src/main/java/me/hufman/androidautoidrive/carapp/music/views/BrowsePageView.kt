@@ -19,7 +19,8 @@ import kotlin.math.max
 enum class BrowseAction(val getLabel: () -> String) {
 	JUMPBACK({ L.MUSIC_BROWSE_ACTION_JUMPBACK }),
 	FILTER({ L.MUSIC_BROWSE_ACTION_FILTER }),
-	SEARCH({ L.MUSIC_BROWSE_ACTION_SEARCH });
+	SEARCH({ L.MUSIC_BROWSE_ACTION_SEARCH }),
+	RESULTS({ L.MUSIC_SEARCH_RESULTS_LABEL });
 
 	override fun toString(): String {
 		return getLabel()
@@ -159,7 +160,7 @@ class BrowsePageView(val state: RHMIState,
 			if (musicList.isEmpty()) {
 				currentListModel = emptyList
 				showList()
-			} else if (isSingleFolder(musicList)) {
+			} else if (!browsePageModel.isSearchResultView && isSingleFolder(musicList)) {
 				// keep the loadingList in place
 				// navigate to the next deeper directory
 				browseController.shortcutBrowsePage(musicList.first { it.browseable })
@@ -244,6 +245,7 @@ class BrowsePageView(val state: RHMIState,
 			actions.clear()
 			if (browsePageModel.showSearchAction) {
 				actions.add(BrowseAction.SEARCH)
+				if (browseController.hasPreviousResults()) actions.add(BrowseAction.RESULTS)
 			}
 			if (browsePageModel.showJumpbackAction) {
 				actions.add(BrowseAction.JUMPBACK)
@@ -312,6 +314,7 @@ class BrowsePageView(val state: RHMIState,
 				musicListComponent.getAction()?.asHMIAction()?.getTargetModel()?.asRaIntModel()?.value = inputState.id
 				browseController.openFilterInput(musicListComponent.getAction()?.asHMIAction(), browsePageModel)
 			}
+			BrowseAction.RESULTS -> browseController.recallResults(musicListComponent.getAction()?.asHMIAction())
 			BrowseAction.SEARCH -> {
 				browseController.openSearchInput(musicListComponent.getAction()?.asHMIAction())
 			}

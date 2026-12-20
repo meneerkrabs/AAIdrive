@@ -25,6 +25,7 @@ internal class ConnectionRecovery {
 		if (action != ACTION_START && (action != null || stopped)) return Command.IGNORE
 		if (running) return Command.REFRESH
 		stopped = false
+		recoveringSession = action == null
 		running = true
 		return Command.START
 	}
@@ -51,12 +52,16 @@ internal class ConnectionRecovery {
 		return true
 	}
 
+	private var recoveringSession = false
 	fun connected() {
 		probing = false
+		recoveringSession = true
 	}
 
-	fun extendProbe(bluetoothConnected: Boolean): Boolean {
-		if (!probing || !bluetoothConnected || deferred) return false
+	fun extendProbe(bluetoothConnected: Boolean, usbAccessory: Boolean = false, gatewayConfigured: Boolean = false): Boolean {
+		if (!probing || deferred) return false
+		// A saved address alone is not evidence that the car is present on a cold start.
+		if (!bluetoothConnected && !usbAccessory && !(recoveringSession && gatewayConfigured)) return false
 		deferred = true
 		return true
 	}

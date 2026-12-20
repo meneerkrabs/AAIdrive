@@ -55,6 +55,7 @@ class SearchInputView(val state: RHMIState,
 		object : InputState<MusicMetadata>(state) {
 			val MAX_RETRIES = 2
 			var deferredSearchResults: Deferred<List<MusicMetadata>?> = CompletableDeferred(emptyList())
+			var artistShortcut: MusicMetadata? = null
 			val isSpotify = musicController.currentAppInfo?.name == "Spotify"
 
 			override fun onEntry(input: String) {
@@ -67,9 +68,16 @@ class SearchInputView(val state: RHMIState,
 				if (input.isNotEmpty()) {
 					search(input)
 				} else {
-					super.sendSuggestions(searchQueryHistory.map {
+					searchJob?.cancel()
+					deferredSearchResults = CompletableDeferred(emptyList())
+					val history = searchQueryHistory.map {
 						MusicMetadata(mediaId=SEARCH_HISTORY_ITEM_MEDIAID, title=it)
-					})
+					}
+					val artist = musicController.getMetadata()?.artist?.trim()
+					artistShortcut = if (musicController.currentAppInfo?.searchable == true && !artist.isNullOrEmpty()) {
+						MusicMetadata(title = artist)
+					} else null
+					super.sendSuggestions(history + listOfNotNull(artistShortcut).filterNot { it.title in searchQueryHistory })
 				}
 			}
 
@@ -171,6 +179,9 @@ class SearchInputView(val state: RHMIState,
 				} else if (item == SEARCH_RESULT_VIEW_FULL_RESULTS || item == SEARCH_RESULT_ELLIPSIS) {
 					updateSearchQueryHistory(this.input)
 					browseController.showSearchResults(deferredSearchResults, inputComponent.getSuggestAction()?.asHMIAction())
+				} else if (item === artistShortcut) {
+					val artist = item.title ?: throw RHMIActionAbort()
+					browseController.showSearchResults(musicController.searchAsync(artist), inputComponent.getSuggestAction()?.asHMIAction())
 				} else if (item.mediaId == SEARCH_HISTORY_ITEM_MEDIAID) {
 					updateSearchQueryHistory(item.title!!)
 					inputComponent.getSuggestAction()?.asHMIAction()?.getTargetModel()?.asRaIntModel()?.value = inputComponent.id

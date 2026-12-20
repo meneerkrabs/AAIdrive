@@ -9,7 +9,12 @@ import me.hufman.androidautoidrive.carapp.InputState
 import me.hufman.androidautoidrive.carapp.L
 import me.hufman.androidautoidrive.carapp.RHMIActionAbort
 import me.hufman.androidautoidrive.music.MusicMetadata
+import java.text.Normalizer
 import kotlin.coroutines.CoroutineContext
+
+private val accents = Regex("\\p{InCombiningDiacriticalMarks}+")
+private fun filterKey(text: String): String =
+	Normalizer.normalize(UnicodeCleaner.clean(text).lowercase(), Normalizer.Form.NFD).replace(accents, "")
 
 class FilterInputView(val state: RHMIState,
                       private val browseController: BrowsePageController,
@@ -51,9 +56,10 @@ class FilterInputView(val state: RHMIState,
 					// still loading
 					sendSuggestions(listOf(FILTERRESULT_LOADING))
 				} else {
-					val results = input.lowercase().let { inputLower ->
+					val results = filterKey(input.trim()).let { inputLower ->
 						musicList.asSequence().map {
-							Pair(it, UnicodeCleaner.clean((it.title ?: "") + " " + (it.artist ?: "")).lowercase())
+							val fields = listOfNotNull(it.title, it.artist, it.subtitle, it.album)
+							Pair(it, filterKey(fields.joinToString(" ")))
 						}.let {
 							it.filter { meta ->
 								meta.second.split(Regex("\\s+")).any { word ->

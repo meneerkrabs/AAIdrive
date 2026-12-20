@@ -15,8 +15,6 @@ import kotlin.math.min
 
 class EnqueuedView(val state: RHMIState, val musicController: MusicController, val graphicsHelpers: GraphicsHelpers, val musicImageIDs: MusicImageIDs) {
 	companion object {
-		// current default row width only supports 22 chars before rolling over
-		private const val ROW_LINE_MAX_LENGTH = 22
 		private const val TITLE_MAX_LENGTH = 35
 
 		fun fits(state: RHMIState): Boolean {
@@ -53,7 +51,7 @@ class EnqueuedView(val state: RHMIState, val musicController: MusicController, v
 			val title = UnicodeCleaner.clean(item.title ?: "")
 			val artist = UnicodeCleaner.clean(item.artist ?: "")
 			val songMetaDataText = if (artist.isNotBlank()) {
-				"${title.truncate(ROW_LINE_MAX_LENGTH)}\n$artist"
+				"$title\n$artist"
 			} else {
 				title
 			}

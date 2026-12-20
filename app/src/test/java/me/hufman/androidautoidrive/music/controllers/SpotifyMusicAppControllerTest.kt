@@ -133,6 +133,79 @@ class SpotifyMusicAppControllerTest {
 	}
 
 	@Test
+	fun manualPauseAndResumeDoNotTransferPlayback() {
+		controller.currentTrack = MusicMetadata(mediaId = "spotify:track:1")
+		controller.position = me.hufman.androidautoidrive.music.PlaybackPosition(false, false, 0, 0, 100)
+		controller.customAction(controller.getCustomActions().single { it.action == "PAUSE" })
+		verify(playerApi).pause()
+		controller.position = me.hufman.androidautoidrive.music.PlaybackPosition(true, false, 0, 0, 100)
+		controller.customAction(controller.getCustomActions().single { it.action == "RESUME" })
+		verify(playerApi).resume()
+		verify(connectApi, never()).connectSwitchToLocalDevice()
+	}
+
+	@Test
+	fun interruptedInitialLikedSongsUploadRetriesWithoutEditingNameMatch() = runBlockingTest {
+		val songs = List(101) { SpotifyMusicMetadata(controller, "spotify:track:$it", it.toLong()) }
+		val key = AppSettings.KEYS.SPOTIFY_LIKED_SONGS_PLAYLIST_STATE
+		val name = SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME
+		val partial = PlaylistUri("spotify:playlist:partial")
+		val fresh = PlaylistUri("spotify:playlist:fresh")
+		whenever(webApi.getLikedSongs(controller)) doReturn songs
+		whenever(webApi.getPlaylistUri(name)).thenReturn(SpotifyWebApi.PlaylistLookup(null), SpotifyWebApi.PlaylistLookup(partial))
+		whenever(webApi.createPlaylist(name, L.MUSIC_TEMPORARY_PLAYLIST_DESCRIPTION)).thenReturn(partial, fresh)
+		whenever(webApi.addSongsToPlaylist(partial.id, songs)) doReturn null
+		whenever(webApi.getPlaylistSongs(controller, partial.uri)).thenReturn(null, songs.take(100))
+		whenever(webApi.addSongsToPlaylist(fresh.id, songs)) doReturn Unit
+
+		playlistCallback.lastValue.onEvent(PlayerContext("source", "Liked", null, "your_library_tracks"))
+		verify(webApi).addSongsToPlaylist(partial.id, songs)
+		assertTrue(appSettings[key].isBlank())
+
+		// A failed read is not proof of a mismatch and must not trigger another creation.
+		controller.createLikedSongsQueueMetadata()
+		verify(webApi, times(1)).createPlaylist(name, L.MUSIC_TEMPORARY_PLAYLIST_DESCRIPTION)
+		assertTrue(appSettings[key].isBlank())
+
+		controller.createLikedSongsQueueMetadata()
+		verify(webApi).addSongsToPlaylist(fresh.id, songs)
+		verify(webApi, times(1)).addSongsToPlaylist(eq(partial.id), any())
+		verify(webApi, never()).replacePlaylistSongs(any(), any())
+		contentCallback.lastValue.onResult(ListItems(0, 0, 0, emptyArray()))
+		assertEquals(fresh.uri, controller.currentPlayerContext.uri)
+		assertEquals(gson.toJson(TemporaryPlaylistState(songs.hashCode().toString(), fresh.uri, fresh.id, "Liked", "source")), appSettings[key])
+	}
+
+	@Test
+	fun failedLikedSongsReplacementKeepsPriorState() = runBlockingTest {
+		val songs = listOf(SpotifyMusicMetadata(controller, "spotify:track:new", 1))
+		val key = AppSettings.KEYS.SPOTIFY_LIKED_SONGS_PLAYLIST_STATE
+		val prior = gson.toJson(TemporaryPlaylistState("old", "spotify:playlist:p", "p", "Liked", "source"))
+		appSettings[key] = prior
+		whenever(webApi.getLikedSongs(controller)) doReturn songs
+		whenever(webApi.replacePlaylistSongs("p", songs)) doReturn null
+		playlistCallback.lastValue.onEvent(PlayerContext("source", "Liked", null, "your_library_tracks"))
+		verify(webApi).replacePlaylistSongs("p", songs)
+		verify(contentApi).getChildrenOfItem(any(), eq(200), eq(0))
+		assertEquals(prior, appSettings[key])
+	}
+
+	@Test
+	fun likedSongsDriftDoesNotPublishWrongIndicesOrOverwritePlaylist() = runBlockingTest {
+		val songs = listOf("a", "b", "a").map { SpotifyMusicMetadata(controller, "spotify:track:$it", 1, null, null, null, it) }
+		val state = TemporaryPlaylistState(songs.hashCode().toString(), "spotify:playlist:p", "p", "Liked", "source")
+		val key = AppSettings.KEYS.SPOTIFY_LIKED_SONGS_PLAYLIST_STATE
+		appSettings[key] = gson.toJson(state)
+		whenever(webApi.getLikedSongs(controller)) doReturn songs
+		whenever(webApi.getPlaylistSongs(controller, state.playlistUri)) doReturn listOf(songs[0], songs[2], songs[1])
+		playlistCallback.lastValue.onEvent(PlayerContext("source", "Liked", null, "your_library_tracks"))
+		assertEquals("source", controller.currentPlayerContext.uri)
+		verify(webApi, never()).replacePlaylistSongs(any(), any())
+		verify(contentApi).getChildrenOfItem(any(), eq(200), eq(0))
+		assertEquals(gson.toJson(state), appSettings[key])
+	}
+
+	@Test
 	fun testCustomActions() {
 		controller.customAction(controller.CUSTOM_ACTION_TURN_REPEAT_ALL_ON)
 		verify(playerApi).setRepeat(Repeat.ALL)
@@ -461,17 +534,20 @@ class SpotifyMusicAppControllerTest {
 			spotifyCallback.lastValue.onEvent(state)
 
 			assertEquals(setOf(
+					controller.CUSTOM_ACTION_PAUSE,
 					controller.CUSTOM_ACTION_TURN_REPEAT_ALL_ON
 			), controller.getCustomActions().toSet())
 
 			libraryCallback.lastValue.onResult(LibraryState("uri", false, true))
 			assertEquals(setOf(
+					controller.CUSTOM_ACTION_PAUSE,
 					controller.CUSTOM_ACTION_TURN_REPEAT_ALL_ON,
 					controller.CUSTOM_ACTION_ADD_TO_COLLECTION
 			), controller.getCustomActions().toSet())
 
 			libraryCallback.lastValue.onResult(LibraryState("uri", true, true))
 			assertEquals(setOf(
+					controller.CUSTOM_ACTION_PAUSE,
 					controller.CUSTOM_ACTION_TURN_REPEAT_ALL_ON,
 					controller.CUSTOM_ACTION_REMOVE_FROM_COLLECTION
 			), controller.getCustomActions().toSet())
@@ -491,6 +567,7 @@ class SpotifyMusicAppControllerTest {
 			spotifyCallback.lastValue.onEvent(state)
 
 			assertEquals(setOf(
+					controller.CUSTOM_ACTION_PAUSE,
 					controller.CUSTOM_ACTION_TURN_REPEAT_ONE_ON
 			), controller.getCustomActions().toSet())
 		}
@@ -508,7 +585,7 @@ class SpotifyMusicAppControllerTest {
 			)
 			spotifyCallback.lastValue.onEvent(state)
 
-			assertEquals(emptySet<CustomAction>(), controller.getCustomActions().toSet())
+			assertEquals(setOf(controller.CUSTOM_ACTION_PAUSE), controller.getCustomActions().toSet())
 		}
 
 		// shuffle on, repeat all, can repeat playlist and track
@@ -525,6 +602,7 @@ class SpotifyMusicAppControllerTest {
 			spotifyCallback.lastValue.onEvent(state)
 
 			assertEquals(setOf(
+					controller.CUSTOM_ACTION_PAUSE,
 					controller.CUSTOM_ACTION_TURN_REPEAT_ONE_ON
 			), controller.getCustomActions().toSet())
 		}
@@ -543,6 +621,7 @@ class SpotifyMusicAppControllerTest {
 			spotifyCallback.lastValue.onEvent(state)
 
 			assertEquals(setOf(
+					controller.CUSTOM_ACTION_PAUSE,
 					controller.CUSTOM_ACTION_TURN_REPEAT_ONE_OFF
 			), controller.getCustomActions().toSet())
 		}
@@ -561,6 +640,7 @@ class SpotifyMusicAppControllerTest {
 			spotifyCallback.lastValue.onEvent(state)
 
 			assertEquals(setOf(
+					controller.CUSTOM_ACTION_PAUSE,
 					controller.CUSTOM_ACTION_TURN_REPEAT_ONE_OFF
 			), controller.getCustomActions().toSet())
 		}
@@ -828,7 +908,8 @@ class SpotifyMusicAppControllerTest {
 				SpotifyMusicMetadata(controller, "mediaId2", 2, "coverArtUri2", "Artist 2", "Album 2", "Title 2")
 		)
 		whenever(webApi.getLikedSongs(controller)) doAnswer { likedSongs }
-		whenever(webApi.getPlaylistUri(SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME)) doAnswer { null }
+		whenever(webApi.getPlaylistUri(SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME)) doAnswer { SpotifyWebApi.PlaylistLookup(null) }
+		val readOnly = false
 		whenever(webApi.createPlaylist(SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME, L.MUSIC_TEMPORARY_PLAYLIST_DESCRIPTION)) doAnswer { playlistUri }
 		whenever(webApi.addSongsToPlaylist(playlistId, likedSongs)) doAnswer { }
 		whenever(webApi.setPlaylistImage(playlistId, queueCoverArtBase64)) doAnswer { }
@@ -852,9 +933,9 @@ class SpotifyMusicAppControllerTest {
 		val expectedQueueMetadata = QueueMetadata(playerContext.title, playerContext.subtitle, likedSongs, queueCoverArtBitmap, playlistUriStr)
 		assertEquals(controller.queueMetadata, expectedQueueMetadata)
 
-		verify(webApi).setPlaylistImage(playlistId, queueCoverArtBase64)
+		verify(webApi, if (readOnly) never() else times(1)).setPlaylistImage(playlistId, queueCoverArtBase64)
 
-		val likedSongsPlaylistState = TemporaryPlaylistState(likedSongs.hashCode().toString(), playlistUriStr, playlistId, playerContext.title, playerContext.uri)
+		val likedSongsPlaylistState = TemporaryPlaylistState(likedSongs.hashCode().toString(), playlistUriStr, playlistId, playerContext.title, playerContext.uri, readOnly = readOnly)
 		assertEquals(appSettings[AppSettings.KEYS.SPOTIFY_LIKED_SONGS_PLAYLIST_STATE], gson.toJson(likedSongsPlaylistState))
 
 		val queue = controller.getQueue()
@@ -891,7 +972,9 @@ class SpotifyMusicAppControllerTest {
 				SpotifyMusicMetadata(controller, "mediaId2", 2, "coverArtUri2", "Artist 2", "Album 2", "Title 2")
 		)
 		whenever(webApi.getLikedSongs(controller)) doAnswer { likedSongs }
-		whenever(webApi.getPlaylistUri(SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME)) doAnswer { playlistUri }
+		whenever(webApi.getPlaylistUri(SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME)) doAnswer { SpotifyWebApi.PlaylistLookup(playlistUri) }
+		val readOnly = true
+		whenever(webApi.getPlaylistSongs(controller, playlistUriStr)) doReturn likedSongs
 		whenever(webApi.setPlaylistImage(playlistId, queueCoverArtBase64)) doAnswer { }
 
 		verify(webApi, never()).createPlaylist(SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME)
@@ -914,9 +997,9 @@ class SpotifyMusicAppControllerTest {
 		val expectedQueueMetadata = QueueMetadata(playerContext.title, playerContext.subtitle, likedSongs, queueCoverArtBitmap, playlistUriStr)
 		assertEquals(controller.queueMetadata, expectedQueueMetadata)
 
-		verify(webApi).setPlaylistImage(playlistId, queueCoverArtBase64)
+		verify(webApi, if (readOnly) never() else times(1)).setPlaylistImage(playlistId, queueCoverArtBase64)
 
-		val likedSongsPlaylistState = TemporaryPlaylistState(likedSongs.hashCode().toString(), playlistUriStr, playlistId, playerContext.title, playerContext.uri)
+		val likedSongsPlaylistState = TemporaryPlaylistState(likedSongs.hashCode().toString(), playlistUriStr, playlistId, playerContext.title, playerContext.uri, readOnly = readOnly)
 		assertEquals(appSettings[AppSettings.KEYS.SPOTIFY_LIKED_SONGS_PLAYLIST_STATE], gson.toJson(likedSongsPlaylistState))
 
 		val queue = controller.getQueue()
@@ -945,6 +1028,7 @@ class SpotifyMusicAppControllerTest {
 				SpotifyMusicMetadata(controller, "mediaId2", 2, "coverArtUri2", "Artist 2", "Album 2", "Title 2")
 		)
 		whenever(webApi.getLikedSongs(controller)) doAnswer { likedSongs }
+		whenever(webApi.getPlaylistUri(SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME)) doReturn SpotifyWebApi.PlaylistLookup(null)
 		whenever(webApi.createPlaylist(SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME, L.MUSIC_TEMPORARY_PLAYLIST_DESCRIPTION)) doAnswer { null }
 
 		playlistCallback.lastValue.onEvent(playerContext)
@@ -1101,7 +1185,8 @@ class SpotifyMusicAppControllerTest {
 				SpotifyMusicMetadata(controller, "mediaId2", 2, "coverArtUri2", "Artist 2", "Album 2", "Title 2")
 		)
 		whenever(webApi.getArtistTopSongs(controller, playerContext.uri)) doAnswer { artistSongs }
-		whenever(webApi.getPlaylistUri(SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME)) doAnswer { null }
+		whenever(webApi.getPlaylistUri(SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME)) doAnswer { SpotifyWebApi.PlaylistLookup(null) }
+		val readOnly = false
 		whenever(webApi.createPlaylist(SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME, L.MUSIC_TEMPORARY_PLAYLIST_DESCRIPTION)) doAnswer { playlistUri }
 		whenever(webApi.addSongsToPlaylist(playlistId, artistSongs)) doAnswer { }
 		whenever(webApi.setPlaylistImage(playlistId, queueCoverArtBase64)) doAnswer { }
@@ -1124,9 +1209,9 @@ class SpotifyMusicAppControllerTest {
 		val expectedQueueMetadata = QueueMetadata(playerContext.title, playerContext.subtitle, artistSongs, queueCoverArtBitmap, playlistUriStr)
 		assertEquals(controller.queueMetadata, expectedQueueMetadata)
 
-		verify(webApi).setPlaylistImage(playlistId, queueCoverArtBase64)
+		verify(webApi, if (readOnly) never() else times(1)).setPlaylistImage(playlistId, queueCoverArtBase64)
 
-		val artistSongsPlaylistState = TemporaryPlaylistState(artistSongs.hashCode().toString(), playlistUriStr, playlistId, playerContext.title, playerContext.uri)
+		val artistSongsPlaylistState = TemporaryPlaylistState(artistSongs.hashCode().toString(), playlistUriStr, playlistId, playerContext.title, playerContext.uri, readOnly = readOnly)
 		assertEquals(appSettings[AppSettings.KEYS.SPOTIFY_ARTIST_SONGS_PLAYLIST_STATE], gson.toJson(artistSongsPlaylistState))
 
 		val queue = controller.getQueue()
@@ -1164,7 +1249,8 @@ class SpotifyMusicAppControllerTest {
 				SpotifyMusicMetadata(controller, "mediaId2", 2, "coverArtUri2", "Artist 2", "Album 2", "Title 2")
 		)
 		whenever(webApi.getArtistTopSongs(controller, playerContext.uri)) doAnswer { artistSongs }
-		whenever(webApi.getPlaylistUri(SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME)) doAnswer { null }
+		whenever(webApi.getPlaylistUri(SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME)) doAnswer { SpotifyWebApi.PlaylistLookup(null) }
+		val readOnly = false
 		whenever(webApi.createPlaylist(SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME, L.MUSIC_TEMPORARY_PLAYLIST_DESCRIPTION)) doAnswer { playlistUri }
 		whenever(webApi.addSongsToPlaylist(playlistId, artistSongs)) doAnswer { }
 		whenever(webApi.setPlaylistImage(playlistId, queueCoverArtBase64)) doAnswer { }
@@ -1192,7 +1278,7 @@ class SpotifyMusicAppControllerTest {
 		val expectedQueueMetadata = QueueMetadata(artistTitle, playerContext.subtitle, artistSongs, queueCoverArtBitmap, playlistUriStr)
 		assertEquals(controller.queueMetadata, expectedQueueMetadata)
 
-		verify(webApi).setPlaylistImage(playlistId, queueCoverArtBase64)
+		verify(webApi, if (readOnly) never() else times(1)).setPlaylistImage(playlistId, queueCoverArtBase64)
 
 		val artistSongsPlaylistState = TemporaryPlaylistState(artistSongs.hashCode().toString(), playlistUriStr, playlistId, artistTitle, playerContext.uri)
 		assertEquals(appSettings[AppSettings.KEYS.SPOTIFY_ARTIST_SONGS_PLAYLIST_STATE], gson.toJson(artistSongsPlaylistState))
@@ -1231,7 +1317,8 @@ class SpotifyMusicAppControllerTest {
 				SpotifyMusicMetadata(controller, "mediaId2", 2, "coverArtUri2", "Artist 2", "Album 2", "Title 2")
 		)
 		whenever(webApi.getArtistTopSongs(controller, playerContext.uri)) doAnswer { artistSongs }
-		whenever(webApi.getPlaylistUri(SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME)) doAnswer { playlistUri }
+		whenever(webApi.getPlaylistUri(SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME)) doAnswer { SpotifyWebApi.PlaylistLookup(playlistUri) }
+		val readOnly = true
 		whenever(webApi.setPlaylistImage(playlistId, queueCoverArtBase64)) doAnswer { }
 
 		playlistCallback.lastValue.onEvent(playerContext)
@@ -1253,9 +1340,9 @@ class SpotifyMusicAppControllerTest {
 		val expectedQueueMetadata = QueueMetadata(playerContext.title, playerContext.subtitle, artistSongs, queueCoverArtBitmap, playlistUriStr)
 		assertEquals(controller.queueMetadata, expectedQueueMetadata)
 
-		verify(webApi).setPlaylistImage(playlistId, queueCoverArtBase64)
+		verify(webApi, if (readOnly) never() else times(1)).setPlaylistImage(playlistId, queueCoverArtBase64)
 
-		val artistSongsPlaylistState = TemporaryPlaylistState(artistSongs.hashCode().toString(), playlistUriStr, playlistId, playerContext.title, playerContext.uri)
+		val artistSongsPlaylistState = TemporaryPlaylistState(artistSongs.hashCode().toString(), playlistUriStr, playlistId, playerContext.title, playerContext.uri, readOnly = readOnly)
 		assertEquals(appSettings[AppSettings.KEYS.SPOTIFY_ARTIST_SONGS_PLAYLIST_STATE], gson.toJson(artistSongsPlaylistState))
 
 		val queue = controller.getQueue()
@@ -1284,6 +1371,7 @@ class SpotifyMusicAppControllerTest {
 				SpotifyMusicMetadata(controller, "mediaId2", 2, "coverArtUri2", "Artist 2", "Album 2", "Title 2")
 		)
 		whenever(webApi.getArtistTopSongs(controller, playerContext.uri)) doAnswer { artistSongs }
+		whenever(webApi.getPlaylistUri(SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME)) doReturn SpotifyWebApi.PlaylistLookup(null)
 		whenever(webApi.createPlaylist(SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME, L.MUSIC_TEMPORARY_PLAYLIST_DESCRIPTION)) doAnswer { null }
 
 		playlistCallback.lastValue.onEvent(playerContext)
@@ -1397,7 +1485,7 @@ class SpotifyMusicAppControllerTest {
 				SpotifyMusicMetadata(controller, "mediaId2", 2, "coverArtUri2", "Artist 2", "Album 2", "Title 2")
 		)
 		whenever(webApi.getArtistTopSongs(controller, playerContext.uri)) doAnswer { artistSongs }
-		whenever(webApi.replacePlaylistSongs(playerContext.uri, artistSongs)) doAnswer { }
+		whenever(webApi.replacePlaylistSongs(playlistId, artistSongs)) doReturn Unit
 
 		val artistSongsPlaylistState = TemporaryPlaylistState("invalidHashCode", temporaryPlaylistUri, playlistId, playerContext.title, originalPlaylistUri)
 		appSettings[AppSettings.KEYS.SPOTIFY_ARTIST_SONGS_PLAYLIST_STATE] = gson.toJson(artistSongsPlaylistState)
@@ -1654,6 +1742,14 @@ class SpotifyMusicAppControllerTest {
 		assertTrue(controller.isSupportedAction(MusicAction.SKIP_TO_PREVIOUS))
 		assertTrue(controller.isSupportedAction(MusicAction.SKIP_TO_NEXT))
 		assertTrue(controller.isSupportedAction(MusicAction.SEEK_TO))
+	}
+
+	@Test
+	fun emptyRecommendationsStillOfferLibraryAfterOneRetry() = runBlockingTest {
+		val root = async { controller.browse(null) }
+		repeat(2) { contentCallback.lastValue.onResult(ListItems(0, 0, 0, emptyArray())) }
+		assertEquals(listOf("Your Library", "Browse"), root.await().map { it.title })
+		verify(contentApi, times(2)).getRecommendedContentItems("default")
 	}
 
 	@Test

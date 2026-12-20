@@ -78,7 +78,8 @@ class NotificationListView(val state: RHMIState, val graphicsHelpers: GraphicsHe
 				val skipThroughNotification = readoutInteractions.currentNotification ?:
 						if (timeSinceNotificationArrival < ARRIVAL_THRESHOLD) mostInterestingNotification else null
 				if (didEntryButton && skipThroughNotification != null) {
-					// don't try to skip through to a new notification again
+					// Consume the entry shortcut, even if a readout continues during a fast return.
+					entryButtonTimestamp = 0L
 					notificationArrivalTimestamp = 0L
 					val success = showNotificationController.showFromFocusEvent(skipThroughNotification, false)
 					// done processing here, don't continue on to redrawing

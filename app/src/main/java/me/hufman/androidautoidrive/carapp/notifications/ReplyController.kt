@@ -22,7 +22,8 @@ class ReplyControllerNotification(val notification: CarNotification, val action:
 
 	override fun getSuggestions(draft: String): List<CharSequence> {
 		return if (draft.isBlank()) {
-			action.suggestedReplies + quickReplies
+			val generated = if (action.allowGeneratedReplies) notification.smartReplies else emptyList()
+			(action.suggestedReplies + generated + quickReplies).filter { it.isNotBlank() }.distinctBy { it.toString() }
 		} else {
 			getEmojiSuggestions(draft)
 		}

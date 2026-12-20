@@ -1,0 +1,7 @@
+<resources>
+    <string name="diagnostics_save">Bestand opslaan</string>
+    <string name="diagnostics_save_failed">Kan de diagnose niet opslaan. Probeer een andere locatie.</string>
+    <string name="assistant_tap_parked">Tik om de assistent te openen zodra je geparkeerd staat.</string>
+    <string name="assistant_voice_search">Probeer spraakgestuurd zoeken</string>
+    <string name="assistant_launch_failed">Kan deze assistent niet openen. Controleer de instellingen op je telefoon.</string>
+</resources>

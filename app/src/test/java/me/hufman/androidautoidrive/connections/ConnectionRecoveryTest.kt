@@ -48,6 +48,30 @@ class ConnectionRecoveryTest {
 		assertTrue(recovery.allowDebounce(true))
 	}
 
+	@Test fun usbAndRecoveringGatewayGetOnlyOneExtension() {
+		recovery.command(ACTION_START)
+		recovery.beginProbe()
+		assertFalse(recovery.extendProbe(false, false, true)) // just opening the app
+		assertTrue(recovery.extendProbe(false, true, false))
+		assertFalse(recovery.extendProbe(true, true, false))
+		recovery.connected()
+		recovery.beginProbe()
+		assertTrue(recovery.extendProbe(false, false, true))
+		assertFalse(recovery.extendProbe(false, false, true))
+		recovery.stop()
+		recovery.command(ACTION_START)
+		recovery.beginProbe()
+		assertFalse(recovery.extendProbe(false, false, true))
+	}
+
+	@Test fun stickyGatewayCanRecoverWithoutBluetooth() {
+		recovery.command(null)
+		recovery.beginProbe()
+		assertFalse(recovery.extendProbe(false, false, false))
+		assertTrue(recovery.extendProbe(false, false, true))
+		assertFalse(recovery.extendProbe(false, false, true))
+	}
+
 	@Test fun stopCancelsRecoveryUntilExplicitStart() {
 		recovery.command(ACTION_START)
 		recovery.beginProbe()

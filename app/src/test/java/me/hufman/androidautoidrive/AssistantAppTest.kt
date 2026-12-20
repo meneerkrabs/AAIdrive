@@ -43,6 +43,13 @@ class AssistantAppTest {
 	}
 
 	@Test
+	fun duplicateVoiceHandlersRepresentOneAssistant() {
+		val first = AssistantAppInfo("Test App", mock(), "me.test.app")
+		val second = AssistantAppInfo("Test App", mock(), "me.test.app")
+		assertEquals(1, setOf(first, second).size)
+	}
+
+	@Test
 	fun testAppInit() {
 		val mockServer = MockBMWRemotingServer()
 		IDriveConnection.mockRemotingServer = mockServer

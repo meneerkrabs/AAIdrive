@@ -120,6 +120,26 @@ class MapboxPlaceSearchTest {
 	}
 
 	@Test
+	fun nearbyPoisAreNearestFirstButMixedResultsRetainRelevance() = runBlocking {
+		val location = mock<android.location.Location> {
+			on { latitude } doReturn 52.0
+			on { longitude } doReturn 5.0
+		}
+		val search = MapboxPlaceSearch(searchBuilder, mock { on { currentLocation } doReturn location })
+		val far = makeFeature("far", "poi", "Coffee", "West", Point.fromLngLat(4.9, 52.0))
+		val near = makeFeature("near", "poi", "Coffee", "East", Point.fromLngLat(5.01, 52.0))
+		val unknown = makeFeature("unknown", "poi", "Coffee", "South")
+		val pois = search.searchLocationsAsync("Coffee")
+		searchCallback.lastValue.onResponse(mock(), makeResponse(unknown, far, near))
+		assertEquals(listOf("near", "far", "unknown"), pois.await().map { it.id })
+
+		val mixed = search.searchLocationsAsync("Coffee")
+		val town = makeFeature("town", "place", "Coffee", "North", Point.fromLngLat(5.0, 52.0))
+		searchCallback.lastValue.onResponse(mock(), makeResponse(far, town, near))
+		assertEquals(listOf("far", "town", "near"), mixed.await().map { it.id })
+	}
+
+	@Test
 	fun testPlaceLookupUnknownLocation() {
 		val pendingResult = placeSearch.searchLocationsAsync("Coffee")
 		assertFalse(pendingResult.isCompleted)

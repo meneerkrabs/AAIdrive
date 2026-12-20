@@ -111,11 +111,22 @@ class MapApp(iDriveConnectionStatus: IDriveConnectionStatus, securityAccess: Sec
 		carConnection.rhmi_addHmiEventHandler(rhmiHandle, "me.hufman.androidautoidrive.mapview", -1, -1)
 	}
 
+	@Volatile private var destroyed = false
+
 	fun onCreate(handler: Handler) {
 		Log.i(TAG, "Setting up map transfer")
 		frameUpdater.start(handler)
+		mapAppMode.observeCapabilities {
+			handler.post {
+				if (destroyed) return@post
+				fullImageView.refreshWindow()
+				menuView.refreshSettings()
+			}
+		}
 	}
 	fun onDestroy() {
+		destroyed = true
+		mapAppMode.observeCapabilities(null)
 		frameUpdater.shutDown()
 		mapAppMode.appSettings.callback = null
 	}

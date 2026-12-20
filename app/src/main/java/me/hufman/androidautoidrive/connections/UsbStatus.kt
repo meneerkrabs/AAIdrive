@@ -11,6 +11,14 @@ import androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
 
 class UsbStatus(val context: Context, val callback: () -> Unit) {
 
+	companion object {
+		fun hasCarAccessory(manager: UsbManager?): Boolean = try {
+			manager?.accessoryList?.any { it.manufacturer.contains("BMW", ignoreCase = true) } == true
+		} catch (_: SecurityException) {
+			false
+		}
+	}
+
 	private var subscribed = false
 
 	val isUsbConnected
@@ -58,12 +66,7 @@ class UsbStatus(val context: Context, val callback: () -> Unit) {
 			} catch (e: IllegalArgumentException) {}
 		}
 
-		fun isBMWConnected(): Boolean {
-			val accessories = manager?.accessoryList ?: return false
-			return accessories.any {
-				it.manufacturer.contains("BMW")
-			}
-		}
+		fun isBMWConnected() = hasCarAccessory(manager)
 
 		override fun onReceive(context: Context?, intent: Intent?) {
 			intent ?: return

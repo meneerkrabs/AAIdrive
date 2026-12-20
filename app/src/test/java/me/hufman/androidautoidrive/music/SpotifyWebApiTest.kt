@@ -809,6 +809,31 @@ class SpotifyWebApiTest {
 	}
 
 	@Test
+	fun retrySearchOnceThenMemoizeOnlyForSameClient() = runBlocking {
+		val page: PagingObject<SimpleAlbum> = mock()
+		val album = createSimpleAlbum("album", "Artist", "Album", "/art")
+		whenever(page.items).thenReturn(listOf(album))
+		val result: SpotifySearchResult = mock()
+		whenever(result.albums).thenReturn(page)
+		val search: SearchApi = mock()
+		var attempts = 0
+		whenever(search.search("query", *SearchApi.SearchType.values(), limit=8, market=Market.FROM_TOKEN)).doAnswer {
+			if (++attempts == 1) throw java.io.IOException()
+			result
+		}
+		repeat(2) { session ->
+			val client: SpotifyClientApi = mock()
+			whenever(client.search).thenReturn(search)
+			Whitebox.setInternalState(spotifyWebApi, "webApi", client)
+			repeat(2) {
+				val controller: SpotifyAppController = mock()
+				assertSame(controller, spotifyWebApi.searchForQuery(controller, "query")?.single()?.spotifyController)
+			}
+			assertEquals(session + 2, attempts)
+		}
+	}
+
+	@Test
 	fun testSearchForQuery_AlbumResults() = runBlocking {
 		val query = "query"
 
@@ -1020,7 +1045,7 @@ class SpotifyWebApiTest {
 		val spotifySearchResult: SpotifySearchResult = mock()
 
 		val clientSearchApi: SearchApi = mock()
-		whenever(clientSearchApi.search(query, *SearchApi.SearchType.values(), limit=8)).doAnswer { spotifySearchResult }
+		whenever(clientSearchApi.search(query, *SearchApi.SearchType.values(), limit=8, market=Market.FROM_TOKEN)).doAnswer { spotifySearchResult }
 
 		val webApi: SpotifyClientApi = mock()
 		whenever(webApi.search).thenReturn(clientSearchApi)
@@ -1317,17 +1342,18 @@ class SpotifyWebApiTest {
 		val songs = (0..120).map { MusicMetadata("mediaId$it", it.toLong(), true, false, 2, null, "coverArtUri$it", null, "Artist $it", "Album $it", "Title $it") }
 
 		val clientPlaylistApi: ClientPlaylistApi = mock()
-		whenever(clientPlaylistApi.replaceClientPlaylistPlayables(playlistId)).doAnswer {  }
+		val uris = songs.map { PlayableUri(it.mediaId!!) }
+		whenever(clientPlaylistApi.replaceClientPlaylistPlayables(playlistId, *uris.take(100).toTypedArray())).doAnswer { }
 		whenever(clientPlaylistApi.addPlayablesToClientPlaylist(eq(playlistId), anyVararg(), position = isNull())).doAnswer {  }
 
 		val webApi: SpotifyClientApi = mock()
 		whenever(webApi.playlists).thenReturn(clientPlaylistApi)
 		Whitebox.setInternalState(spotifyWebApi, "webApi", webApi)
 
-		spotifyWebApi.replacePlaylistSongs(playlistId, songs)
-
-		verify(clientPlaylistApi).replaceClientPlaylistPlayables(playlistId)
-		verify(clientPlaylistApi, times(2)).addPlayablesToClientPlaylist(eq(playlistId), anyVararg(), position = isNull())
+		assertNotNull(spotifyWebApi.replacePlaylistSongs(playlistId, songs))
+		verify(clientPlaylistApi).replaceClientPlaylistPlayables(playlistId, *uris.take(100).toTypedArray())
+		verify(clientPlaylistApi).addPlayablesToClientPlaylist(playlistId, *uris.drop(100).toTypedArray())
+		verify(clientPlaylistApi, never()).replaceClientPlaylistPlayables(playlistId)
 	}
 
 	@Test
@@ -1383,6 +1409,52 @@ class SpotifyWebApiTest {
 	}
 
 	@Test
+	fun playlistOnThirdPageWithoutNextLinks() = runBlocking {
+		val playlists: ClientPlaylistApi = mock()
+		val client: SpotifyClientApi = mock()
+		whenever(client.playlists).thenReturn(playlists)
+		Whitebox.setInternalState(spotifyWebApi, "webApi", client)
+		val other = createSimplePlaylist("other", "Other")
+		val target = createSimplePlaylist("target", "Target")
+		for (offset in listOf(0, 50, 100)) {
+			val page: PagingObject<SimplePlaylist> = mock()
+			whenever(page.total).thenReturn(150)
+			whenever(page.offset).thenReturn(offset)
+			whenever(page.items).thenReturn(List(50) { if (offset + it == 149) target else other })
+			whenever(playlists.getClientPlaylists(50, offset)).thenReturn(page)
+		}
+		assertEquals("target", spotifyWebApi.getPlaylistUri("Target")?.match?.id)
+	}
+
+	@Test
+	fun stalledPlaylistLookupIsNotAConfirmedMiss() = runBlocking {
+		val playlists: ClientPlaylistApi = mock()
+		val client: SpotifyClientApi = mock()
+		whenever(client.playlists).thenReturn(playlists)
+		Whitebox.setInternalState(spotifyWebApi, "webApi", client)
+		val page: PagingObject<SimplePlaylist> = mock()
+		whenever(page.total).thenReturn(51)
+		val other = createSimplePlaylist("other", "Other")
+		whenever(page.items).thenReturn(List(50) { other })
+		whenever(playlists.getClientPlaylists(any(), any())).thenReturn(page)
+		assertNull(spotifyWebApi.getPlaylistUri("Target"))
+	}
+
+	@Test
+	fun truncatedLikedSongsCannotBecomeReplacementSource() = runBlocking {
+		val library: ClientLibraryApi = mock()
+		val client: SpotifyClientApi = mock()
+		whenever(client.library).thenReturn(library)
+		Whitebox.setInternalState(spotifyWebApi, "webApi", client)
+		val page: PagingObject<SavedTrack> = mock()
+		val partial = listOf(createSavedTrack("one", "One", "Artist", "Album", "/art"))
+		whenever(page.total).thenReturn(2)
+		whenever(page.getAllItemsNotNull()).thenReturn(partial)
+		whenever(library.getSavedTracks(50, market=Market.FROM_TOKEN)).thenReturn(page)
+		assertNull(spotifyWebApi.getLikedSongs(mock()))
+	}
+
+	@Test
 	fun testGetPlaylistUri_MatchingPlaylist() = runBlocking {
 		val playlistName = "playlistName"
 		val uriId = "uriId"
@@ -1400,7 +1472,7 @@ class SpotifyWebApiTest {
 		whenever(webApi.playlists).thenReturn(clientPlaylistApi)
 		Whitebox.setInternalState(spotifyWebApi, "webApi", webApi)
 
-		val playlistUri = spotifyWebApi.getPlaylistUri(playlistName)
+		val playlistUri = spotifyWebApi.getPlaylistUri(playlistName)?.match
 
 		assertNotNull(playlistUri)
 		assertEquals(uriId, playlistUri!!.id)
@@ -1419,6 +1491,7 @@ class SpotifyWebApiTest {
 		)
 
 		val nextPagingObject: PagingObject<SimplePlaylist> = mock()
+		whenever(nextPagingObject.offset).thenReturn(1)
 		whenever(nextPagingObject.items).doAnswer { playlistsContainingMatch }
 
 		val pagingObject: PagingObject<SimplePlaylist> = mock()
@@ -1432,7 +1505,7 @@ class SpotifyWebApiTest {
 		whenever(webApi.playlists).thenReturn(clientPlaylistApi)
 		Whitebox.setInternalState(spotifyWebApi, "webApi", webApi)
 
-		val playlistUri = spotifyWebApi.getPlaylistUri(playlistName)
+		val playlistUri = spotifyWebApi.getPlaylistUri(playlistName)?.match
 
 		assertNotNull(playlistUri)
 		assertEquals(uriId, playlistUri!!.id)
@@ -1457,7 +1530,7 @@ class SpotifyWebApiTest {
 		whenever(webApi.playlists).thenReturn(clientPlaylistApi)
 		Whitebox.setInternalState(spotifyWebApi, "webApi", webApi)
 
-		val playlistUri = spotifyWebApi.getPlaylistUri("other playlist")
+		val playlistUri = spotifyWebApi.getPlaylistUri("other playlist")!!.match
 
 		assertNull(playlistUri)
 	}
@@ -1472,6 +1545,7 @@ class SpotifyWebApiTest {
 		)
 
 		val nextPagingObject: PagingObject<SimplePlaylist> = mock()
+		whenever(nextPagingObject.offset).thenReturn(1)
 		whenever(nextPagingObject.items).doAnswer { playlist1 }
 
 		val pagingObject: PagingObject<SimplePlaylist> = mock()
@@ -1485,7 +1559,7 @@ class SpotifyWebApiTest {
 		whenever(webApi.playlists).thenReturn(clientPlaylistApi)
 		Whitebox.setInternalState(spotifyWebApi, "webApi", webApi)
 
-		val playlistUri = spotifyWebApi.getPlaylistUri("other playlist")
+		val playlistUri = spotifyWebApi.getPlaylistUri("other playlist")!!.match
 
 		assertNull(playlistUri)
 	}

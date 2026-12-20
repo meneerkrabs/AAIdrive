@@ -36,10 +36,14 @@ open class CarInformation {
 		private val _listeners = Collections.synchronizedMap(WeakHashMap<CarInformationObserver, Boolean>())
 		val listeners: Map<CarInformationObserver, Boolean> = _listeners
 
-		var isConnected = false
+		@Volatile var isConnected = false
+			set(value) {
+				if (!value) currentCapabilities = emptyMap()
+				field = value
+			}
 		var connectionBrand: String? = null
 
-		var currentCapabilities: Map<String, String> = emptyMap()
+		@Volatile var currentCapabilities: Map<String, String> = emptyMap()
 		var cachedCapabilities: Map<String, String> = emptyMap()
 		val cdsData = CDSDataProvider()
 
@@ -181,7 +185,7 @@ open class CarInformationUpdater(val appSettings: MutableAppSettings): CarInform
 	}
 }
 
-class CarInformationObserver(var callback: (Map<String, String>) -> Unit = {}): CarInformation() {
+class CarInformationObserver(@Volatile var callback: (Map<String, String>) -> Unit = {}): CarInformation() {
 	init {
 		addListener(this)
 	}

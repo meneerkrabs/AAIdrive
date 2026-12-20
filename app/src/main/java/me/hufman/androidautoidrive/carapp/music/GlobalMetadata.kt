@@ -12,7 +12,7 @@ import java.io.IOException
 import kotlin.math.max
 import kotlin.math.min
 
-class GlobalMetadata(app: RHMIApplication, var controller: MusicController) {
+class GlobalMetadata(app: RHMIApplication, var controller: MusicController, private val isId4: Boolean = false) {
 	val multimediaInfoEvent: RHMIEvent.MultimediaInfoEvent
 	val statusbarEvent: RHMIEvent.StatusbarEvent
 	val instrumentCluster: RHMIComponent.InstrumentCluster
@@ -76,14 +76,13 @@ class GlobalMetadata(app: RHMIApplication, var controller: MusicController) {
 	}
 
 	private fun showSong(song: MusicMetadata) {
-		// show in the sidebar
-		val artistModel = multimediaInfoEvent.getTextModel1()?.asRaDataModel()
-		val trackModel = multimediaInfoEvent.getTextModel2()?.asRaDataModel()
-		artistModel?.value = UnicodeCleaner.clean(song.artist ?: "")
-		trackModel?.value = UnicodeCleaner.clean(song.title ?: "")
-
-		// show in the IC
-		instrumentCluster.getTextModel()?.asRaDataModel()?.value = UnicodeCleaner.clean(song.title ?: "")
+		// ID4 can present just the first multimedia line. Keep both single-line outputs useful.
+		val artist = UnicodeCleaner.clean(song.artist.orEmpty())
+		val title = UnicodeCleaner.clean(song.title.orEmpty())
+		val titleFirst = isId4 && title.isNotBlank()
+		multimediaInfoEvent.getTextModel1()?.asRaDataModel()?.value = if (titleFirst) title else artist
+		multimediaInfoEvent.getTextModel2()?.asRaDataModel()?.value = if (titleFirst) artist else title
+		instrumentCluster.getTextModel()?.asRaDataModel()?.value = title.ifBlank { artist }
 
 		// actually tell the car to load the data
 		multimediaInfoEvent.triggerEvent()

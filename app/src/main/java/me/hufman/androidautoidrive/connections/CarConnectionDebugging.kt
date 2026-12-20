@@ -103,6 +103,9 @@ class CarConnectionDebugging(val context: Context, val callback: () -> Unit) {
 			it.name.startsWith("MiniMine") && SecurityAccess.installedSecurityServices.contains(it)
 		}
 
+	val requiresNearbyPermission
+		get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
 	val isBMWMineDevicePermission
 		get() = KnownSecurityServices.entries.any {
 			it.name.startsWith("BMWMine") && isPermissionGranted(it.packageName, "android.permission.BLUETOOTH_CONNECT")

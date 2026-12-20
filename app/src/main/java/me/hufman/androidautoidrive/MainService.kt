@@ -28,6 +28,7 @@ import me.hufman.androidautoidrive.cds.CDSVehicleLanguage
 import me.hufman.androidautoidrive.connections.BtStatus
 import me.hufman.androidautoidrive.connections.ConnectionRecovery
 import me.hufman.androidautoidrive.connections.ConnectionRecovery.Command
+import me.hufman.androidautoidrive.connections.UsbStatus
 import androidx.core.content.ContextCompat
 import me.hufman.androidautoidrive.phoneui.DonationRequest
 import me.hufman.androidautoidrive.phoneui.NavHostActivity
@@ -99,8 +100,11 @@ class MainService: Service() {
 			val ready = iDriveConnectionReceiver.isConnected && securityAccess.isConnected()
 			if (ready) combinedCallback()
 			if (!recovery.probing) return
-			if (recovery.extendProbe(btStatus.value.isBTConnected)) {
-				scheduleShutdownTimeout()
+			if (recovery.extendProbe(
+					bluetoothConnected = btStatus.value.isBTConnected,
+					usbAccessory = UsbStatus.hasCarAccessory(getSystemService(android.hardware.usb.UsbManager::class.java)),
+					gatewayConfigured = appSettings[AppSettings.KEYS.CONNECTION_PROBE_IPS].isNotBlank())) {
+				handler.postDelayed(this, CONNECTED_PROBE_TIMEOUT)
 			} else if (recovery.allowDebounce(ready)) {
 				handler.postDelayed(this, STARTUP_DEBOUNCE.toLong())
 			} else {

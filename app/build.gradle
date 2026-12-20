@@ -54,8 +54,10 @@ android {
         multiDexEnabled false
         versionCode androidGitVersion.code() + 1
         versionName androidGitVersion.name()
-//        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
-        testInstrumentationRunner 'me.hufman.androidautoidrive.DexOpenerAndroidJUnitRunner'
+        // Device contracts use no class rewriting. DexOpener writes temporary DEX files,
+        // unsupported for apps targeting Android 14+ on Android 14+ devices.
+        testInstrumentationRunner project.findProperty('driveDeviceTests') == 'true' ?
+                'androidx.test.runner.AndroidJUnitRunner' : 'me.hufman.androidautoidrive.DexOpenerAndroidJUnitRunner'
         buildConfigField "long", "COMMIT_TIME", ((grgit != null && !androidGitVersion.name().contains("-dirty")) ? grgit.head().dateTime.toEpochSecond() : BUILD_DATE) + "L"
         manifestPlaceholders = [
                 spotify_api_key: System.env.AndroidAutoIdrive_SpotifyApiKey ? System.env.AndroidAutoIdrive_SpotifyApiKey : AndroidAutoIdrive_SpotifyApiKey,
@@ -91,6 +93,9 @@ android {
     }
 
     sourceSets {
+        if (project.findProperty('driveSimulator') == 'true') {
+            test.java.srcDir 'src/simulatorTest/java'
+        }
         main {
             // split resources into not-nested dirs, per https://stackoverflow.com/a/36214314/169035
             res.srcDirs += [
@@ -114,7 +119,10 @@ android {
                 optimizeCode true
                 proguardFile 'proguard-rules.pro'
             }
-            signingConfig signingConfigs.release
+            // Only stage unsigned outputs when explicitly signing outside Gradle.
+            if (project.findProperty('driveOfflineSigning') != 'true') {
+                signingConfig signingConfigs.release
+            }
         }
         debug {
             if (runProguardInDebug || isRunningOnCI) {        // make sure to run tests against minified code in CI, but local dev can be fast
@@ -128,6 +136,16 @@ android {
             pseudoLocalesEnabled true
             enableUnitTestCoverage false
             enableAndroidTestCoverage false
+        }
+    }
+    // Keep ordinary development and device tests on a single installable APK.
+    // CI opts into AGP ABI filtering; nomap may contain no native libraries at all.
+    splits {
+        abi {
+            enable = project.findProperty('driveAbiSplits') == 'true'
+            reset()
+            include 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+            universalApk true
         }
     }
     bundle {
@@ -315,6 +333,7 @@ dependencies {
     androidTestImplementation 'androidx.test.ext:junit:1.2.1'
     androidTestImplementation 'androidx.test.ext:junit-ktx:1.2.1'
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.6.1'
+    androidTestImplementation 'androidx.test.espresso:espresso-intents:3.6.1'
     androidTestImplementation 'androidx.test.espresso:espresso-contrib:3.6.1'
     androidTestImplementation 'androidx.test:monitor:1.7.2'
     androidTestImplementation "org.mockito:mockito-android:3.4.4"

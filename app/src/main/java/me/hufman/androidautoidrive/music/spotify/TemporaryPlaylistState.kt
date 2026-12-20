@@ -1,3 +1,4 @@
 package me.hufman.androidautoidrive.music.spotify
 
-data class TemporaryPlaylistState(var hashCode: String, val playlistUri: String, val playlistId: String, var playlistTitle: String?, var originalPlaylistUri: String)
+data class TemporaryPlaylistState(var hashCode: String, val playlistUri: String, val playlistId: String, var playlistTitle: String?, var originalPlaylistUri: String,
+                                  val readOnly: Boolean = false)

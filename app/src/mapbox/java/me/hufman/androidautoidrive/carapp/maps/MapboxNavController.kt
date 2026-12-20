@@ -90,18 +90,23 @@ class MapboxNavController(val client: MapboxDirections.Builder, val locationProv
 				try {
 					val line = LineString.fromPolyline(geometry, PRECISION_6)
 					if (line.coordinates().size < 2) return stopNavigation()
-					val steps = route.legs().orEmpty().flatMap { leg -> leg.steps().orEmpty() }
-					progress = RouteProgress(steps.map { step ->
-						val points = step.geometry()?.takeIf { it.isNotBlank() }?.let {
-							LineString.fromPolyline(it, PRECISION_6).coordinates()
-						}.orEmpty()
-						RouteStep(points.map { RoutePoint(it.latitude(), it.longitude()) },
-							step.duration(), step.maneuver().instruction().orEmpty())
-					})
 					currentNavRoute = line
 				} catch (_: RuntimeException) {
 					Log.w(TAG, "Could not decode route geometry")
 					return stopNavigation()
+				}
+				// Step guidance is optional. A broken maneuver must not erase a valid overview.
+				progress = try {
+					val steps = route.legs().orEmpty().flatMap { leg -> leg.steps().orEmpty() }
+					RouteProgress(steps.map { step ->
+						val points = step.geometry()?.takeIf { it.isNotBlank() }?.let {
+							LineString.fromPolyline(it, PRECISION_6).coordinates()
+						}.orEmpty()
+						RouteStep(points.map { RoutePoint(it.latitude(), it.longitude()) },
+							step.duration(), step.maneuver().instruction().orEmpty(), step.distance())
+					})
+				} catch (_: RuntimeException) {
+					null
 				}
 				callback(this@MapboxNavController)
 			}

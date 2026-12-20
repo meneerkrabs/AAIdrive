@@ -3,6 +3,7 @@ package me.hufman.androidautoidrive.carapp.notifications
 import me.hufman.androidautoidrive.AppSettings
 import me.hufman.androidautoidrive.MutableAppSettingsObserver
 import me.hufman.androidautoidrive.StoredList
+import me.hufman.androidautoidrive.StoredSet
 import me.hufman.androidautoidrive.connections.BtStatus
 import java.util.*
 
@@ -36,6 +37,9 @@ class NotificationSettings(val capabilities: Map<String, String?>, val btStatus:
 		}
 		return popupSettings + soundSettings + readoutSettings
 	}
+
+	private val mutedApps = StoredSet(appSettings, AppSettings.KEYS.NOTIFICATIONS_MUTED_APPS)
+	fun isMuted(packageName: String) = packageName in mutedApps.getAll()
 
 	fun shouldPopup(passengerSeated: Boolean): Boolean {
 		return appSettings[AppSettings.KEYS.ENABLED_NOTIFICATIONS_POPUP].toBoolean() &&

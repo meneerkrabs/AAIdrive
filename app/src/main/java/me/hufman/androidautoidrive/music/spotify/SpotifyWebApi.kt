@@ -56,7 +56,11 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 	}
 
 	// will be null if the user is not authenticated
-	private var webApi: SpotifyClientApi? = null
+	@Volatile private var webApi: SpotifyClientApi? = null
+		set(value) {
+			field = value
+			lastSearch = null
+		}
 
 	private val authStateManager: SpotifyAuthStateManager
 	private val clientId: String
@@ -120,11 +124,12 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 	 * Adds the provided list of songs to the specified playlist.
 	 */
 	suspend fun addSongsToPlaylist(playlistId: String, songs: List<MusicMetadata>) = executeApiCall("Failed to add songs to playlist $playlistId") {
-		// need to manually chunk the playlist into 100 song chunks and synchronously call the addPlayablesToClientPlaylist(..)
-		// method for each as a workaround to the bug where >100 songs has the potential of adding the songs out of order
+		val client = webApi ?: return@executeApiCall null
+		// Append sequentially to preserve track order across chunks.
 		songs.chunked(100).forEach { chunk ->
 			val playables = chunk.map { PlayableUri(it.mediaId!!) }.toTypedArray()
-			webApi?.playlists?.addPlayablesToClientPlaylist(playlistId, *playables)
+			if (webApi !== client) return@executeApiCall null
+			client.playlists.addPlayablesToClientPlaylist(playlistId, *playables)
 		}
 	}
 
@@ -132,29 +137,33 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 	 * Replaces the songs of the specified playlist with the provided list of songs.
 	 */
 	suspend fun replacePlaylistSongs(playlistId: String, songs: List<MusicMetadata>) = executeApiCall("Failed to replace playlist $playlistId songs") {
-		// can only add a maximum of 100 tracks per replace playlist playables request
-		if (songs.size <= 100) {
-			webApi?.playlists?.replaceClientPlaylistPlayables(playlistId, *songs.map { PlayableUri(it.mediaId!!) }.toTypedArray())
-		} else {
-			webApi?.playlists?.replaceClientPlaylistPlayables(playlistId)
-			addSongsToPlaylist(playlistId, songs)
+		val client = webApi ?: return@executeApiCall null
+		// Validate all URIs first and never empty the playlist before adding the first chunk.
+		val playables = songs.map { PlayableUri(it.mediaId!!) }
+		client.playlists.replaceClientPlaylistPlayables(playlistId, *playables.take(100).toTypedArray())
+		playables.drop(100).chunked(100).forEach { chunk ->
+			if (webApi !== client) return@executeApiCall null
+			client.playlists.addPlayablesToClientPlaylist(playlistId, *chunk.toTypedArray())
 		}
 	}
 
-	/**
-	 * Returns the [SpotifyUri] associated to the provided playlist name or null if it is not found.
-	 */
-	suspend fun getPlaylistUri(playlistName: String): SpotifyUri? = executeApiCall("Failed to find playlist with name $playlistName") {
-		var playlists = webApi?.playlists?.getClientPlaylists(50,0)
-		while (playlists != null) {
-			val matchingPlaylist = playlists.items.find { it.name == playlistName }
-			if (matchingPlaylist != null) {
-				return@executeApiCall matchingPlaylist.uri
-			}
-			playlists = playlists.getNext()
-		}
+	// Only a completed lookup with no match permits creation. A null result means failure.
+	data class PlaylistLookup(val match: SpotifyUri?)
 
-		return@executeApiCall null
+	suspend fun getPlaylistUri(playlistName: String): PlaylistLookup? = executeApiCall("Failed to find playlist with name $playlistName") {
+		val playlists = webApi?.playlists ?: return@executeApiCall null
+		var page = playlists.getClientPlaylists(50, 0)
+		var offset = 0
+		var total = page.total
+		while (true) {
+			total = maxOf(total, page.total)
+			if (page.offset != offset || (offset < total && page.items.isEmpty())) return@executeApiCall null
+			page.items.firstOrNull { it.name == playlistName }?.let { return@executeApiCall PlaylistLookup(it.uri) }
+			offset += page.items.size
+			if (page.items.isEmpty() || (total > 0 && offset >= total)) break
+			page = page.getNext() ?: if (offset < total) playlists.getClientPlaylists(50, offset) else break
+		}
+		PlaylistLookup(null)
 	}
 
 	suspend fun getLikedSongs(spotifyAppController: SpotifyAppController): List<SpotifyMusicMetadata>? = executeApiCall("Failed to get data from Liked Songs library") {
@@ -167,8 +176,11 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 			return@executeApiCall emptyList()
 		}
 
-		val likedSongs = webApi?.library?.getSavedTracks(50, market=Market.FROM_TOKEN)?.getAllItemsNotNull()
-		return@executeApiCall likedSongs?.filter { it.track.isPlayable }?.map {
+		val page = webApi?.library?.getSavedTracks(50, market=Market.FROM_TOKEN) ?: return@executeApiCall null
+		val likedSongs = page.getAllItemsNotNull()
+		// Validate raw count before dropping unavailable songs. Never sync a partial library.
+		if (page.total > 0 && likedSongs.size != page.total) return@executeApiCall null
+		return@executeApiCall likedSongs.filter { it.track.isPlayable }.map {
 			createSpotifyMusicMetadataFromTrack(it.track, spotifyAppController)
 		}
 	}
@@ -189,17 +201,29 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 		}
 	}
 
-	suspend fun searchForQuery(spotifyAppController: SpotifyAppController, query: String): List<SpotifyMusicMetadata>? = executeApiCall("Failed to get search results for query $query") {
-		if (webApi == null) {
-			return@executeApiCall emptyList()
-		}
+	// Cache only the last successful response, never metadata tied to a controller.
+	private class SearchEntry(val client: SpotifyClientApi, val query: String, val result: SpotifySearchResult, val time: Long)
+	@Volatile private var lastSearch: SearchEntry? = null
 
-		val searchResults = webApi?.search?.search(query, *SearchApi.SearchType.entries.toTypedArray(), limit=8, market=Market.FROM_TOKEN)
+	suspend fun searchForQuery(spotifyAppController: SpotifyAppController, query: String): List<SpotifyMusicMetadata>? = executeApiCall("Failed to get Spotify search results") {
+		val client = webApi ?: return@executeApiCall emptyList()
+		val cached = lastSearch?.takeIf {
+			it.client === client && it.query == query && System.nanoTime() - it.time < 15_000_000_000L
+		}
+		suspend fun fetch() = client.search.search(query, *SearchApi.SearchType.entries.toTypedArray(), limit=8, market=Market.FROM_TOKEN)
+		val searchResults = cached?.result ?: try {
+			fetch()
+		} catch (e: java.io.IOException) {
+			kotlinx.coroutines.delay(250)
+			if (webApi !== client) return@executeApiCall null
+			fetch()
+		}
+		if (webApi !== client) return@executeApiCall null
 
 		// run through each of the search result categories and compile full list
 		val searchResultMusicMetadata: ArrayList<SpotifyMusicMetadata> = ArrayList()
 
-		val albumResults = searchResults?.albums
+		val albumResults = searchResults.albums
 		if (albumResults != null && albumResults.isNotEmpty()) {
 			searchResultMusicMetadata.addAll(albumResults.items.map { result ->
 				val mediaId = result.uri.uri
@@ -211,7 +235,7 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 			})
 		}
 
-		val songResults = searchResults?.tracks
+		val songResults = searchResults.tracks
 		if (songResults != null && songResults.isNotEmpty()) {
 			searchResultMusicMetadata.addAll(songResults.items.map { result ->
 				val mediaId = result.uri.uri
@@ -224,7 +248,7 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 			})
 		}
 
-		val artistResults = searchResults?.artists
+		val artistResults = searchResults.artists
 		if (artistResults != null && artistResults.isNotEmpty()) {
 			searchResultMusicMetadata.addAll(artistResults.items.map { result ->
 				val mediaId = result.uri.uri
@@ -235,7 +259,7 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 			})
 		}
 
-		val playlistResults = searchResults?.playlists
+		val playlistResults = searchResults.playlists
 		if (playlistResults != null && playlistResults.isNotEmpty()) {
 			searchResultMusicMetadata.addAll(playlistResults.items.map { result ->
 				val mediaId = result.uri.uri
@@ -246,7 +270,7 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 			})
 		}
 
-		val showResults = searchResults?.shows
+		val showResults = searchResults.shows
 		if (showResults != null && showResults.isNotEmpty()) {
 			searchResultMusicMetadata.addAll(showResults.items.filterNotNull().map { result ->
 				val mediaId = result.uri.uri
@@ -257,7 +281,7 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 			})
 		}
 
-		val episodeResults = searchResults?.episodes
+		val episodeResults = searchResults.episodes
 		if (episodeResults != null && episodeResults.isNotEmpty()) {
 			searchResultMusicMetadata.addAll(episodeResults.items.filterNotNull().map { result ->
 				val mediaId = result.uri.uri
@@ -266,6 +290,9 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 
 				SpotifyMusicMetadata(spotifyAppController, mediaId, mediaId.hashCode().toLong(), coverArtUri, null, null, result.name, subtitle, playable=true, browseable=false)
 			})
+		}
+		if (cached == null && searchResultMusicMetadata.isNotEmpty() && webApi === client) {
+			lastSearch = SearchEntry(client, query, searchResults, System.nanoTime())
 		}
 		return@executeApiCall searchResultMusicMetadata
 	}

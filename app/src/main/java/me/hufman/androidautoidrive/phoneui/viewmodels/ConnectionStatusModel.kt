@@ -51,6 +51,12 @@ class ConnectionStatusModel(val connection: CarConnectionDebugging, val carInfo:
 	private val _isSppAvailable = MutableLiveData<Boolean>()
 	val isSppAvailable: LiveData<Boolean> = _isSppAvailable
 
+	private var detachedCapabilities: Map<String, String>? = null
+	private val _isBmwId7 = MutableLiveData(false)
+	val isBmwId7: LiveData<Boolean> = _isBmwId7
+	private val _bluetoothAppsHint = MutableLiveData<Context.() -> String>()
+	val bluetoothAppsHint: LiveData<Context.() -> String> = _bluetoothAppsHint
+
 	// USB
 	private val _isUsbConnected = MutableLiveData<Boolean>()
 	val isUsbConnected: LiveData<Boolean> = _isUsbConnected
@@ -121,10 +127,13 @@ class ConnectionStatusModel(val connection: CarConnectionDebugging, val carInfo:
 		_isA2dpConnected.value = connection.isA2dpConnected
 		_isSppAvailable.value = connection.isSPPAvailable
 
-		_isUsbConnected.value = connection.isUsbConnected
-		_isUsbCharging.value = connection.isUsbConnected && !connection.isUsbTransferConnected && !connection.isUsbAccessoryConnected
-		_isUsbTransfer.value = connection.isUsbConnected && connection.isUsbTransferConnected && !connection.isUsbAccessoryConnected
-		_isUsbAccessory.value = connection.isUsbConnected && connection.isUsbAccessoryConnected
+		val accessory = connection.isUsbAccessoryConnected
+		val usb = accessory || connection.isUsbConnected
+		val transfer = usb && !accessory && connection.isUsbTransferConnected
+		_isUsbConnected.value = usb
+		_isUsbCharging.value = usb && !transfer && !accessory
+		_isUsbTransfer.value = transfer
+		_isUsbAccessory.value = accessory
 		_hintUsbAccessory.value = {getString(R.string.txt_setup_enable_usbacc, connection.deviceName)}
 		if (_isUsbCharging.value == true) {
 			connectingHint = { getString(R.string.txt_setup_enable_usbmtp) }
@@ -132,28 +141,31 @@ class ConnectionStatusModel(val connection: CarConnectionDebugging, val carInfo:
 			connectingHint = { getString(R.string.txt_setup_enable_usbacc, connection.deviceName) }
 		}
 
-		val oldBclReady = _isBclReady.value ?: false
-		val newBclReady = (connection.isSPPAvailable || connection.isUsbAccessoryConnected || connection.isBCLConnected)
-		if (!oldBclReady && newBclReady) {
-			_hintBclDisconnected.value = { "" }
-			// fire off a timer and set the connection hint after the timer finishes
-			// if the connection has succeeded, this panel is hidden before the hint shows
-			_bclReadyTimer?.cancel()
+		// The tunnel callback can precede CarInformation's disconnect notification.
+		val tunnelConnected = connection.isBCLConnected
+		val current = carInfo.currentCapabilities
+		if (!tunnelConnected) detachedCapabilities = current
+		val liveType = if (tunnelConnected && current !== detachedCapabilities) current["hmi.type"]?.trim() else null
+		_isBmwId7.value = liveType.equals("BMW ID7", ignoreCase = true)
+		_bluetoothAppsHint.value = if (!connection.isBCLConnected && connection.btCarBrand == "BMW") {
+			{ getString(R.string.connection_check_id7) }
+		} else {
+			{ getString(R.string.connection_spp_unknown) }
+		}
+
+		val newBclReady = _isSppAvailable.value == true || accessory || connection.isBCLConnected
+		if (!newBclReady || connection.isBCLConnected) {
+			clearTunnelHint()
+		} else if (_bclReadyTimer == null) {
 			_bclReadyTimer = viewModelScope.launch {
 				delay(BCL_READY_THRESHOLD)
-				if (_isBclConnected.value != true) {
-					if (connection.isBMWMineInstalled && connection.btCarBrand == "BMW") {
-						_hintBclDisconnected.value = { getString(R.string.txt_setup_enable_bmwmine) }
-						_carConnectionHint.value = { getString(R.string.txt_setup_enable_bmwmine) }
-					} else if (connection.isMiniMineInstalled && connection.btCarBrand == "MINI") {
-						_hintBclDisconnected.value = { getString(R.string.txt_setup_enable_minimine) }
-						_carConnectionHint.value = { getString(R.string.txt_setup_enable_minimine) }
-					} else {
-						_hintBclDisconnected.value = { getString(R.string.txt_setup_enable_bclspp_usb) }
-						_carConnectionHint.value = { getString(R.string.txt_setup_enable_bclspp_usb) }
-					}
-				}
+				tunnelWaitExpired = true
+				update()
 			}
+		} else if (tunnelWaitExpired) {
+			val resource = tunnelHint()
+			connectingHint = { getString(resource) }
+			_hintBclDisconnected.value = connectingHint
 		}
 
 		_isBclReady.value = newBclReady
@@ -182,10 +194,10 @@ class ConnectionStatusModel(val connection: CarConnectionDebugging, val carInfo:
 		}
 
 		// current car overview
-		val brand = if (connection.isBCLConnected) {
+		val brand = if (tunnelConnected) {
 			// hmi.type will say the actual car brand, after loading
 			// but connection carBrand is just based on the auth cert
-			carInfo.currentCapabilities["hmi.type"]?.split(' ')?.first() ?:
+			liveType?.split(' ')?.first() ?:
 			connection.carBrand?.uppercase(Locale.ROOT)
 		} else null
 		_carBrand.value = brand
@@ -225,7 +237,33 @@ class ConnectionStatusModel(val connection: CarConnectionDebugging, val carInfo:
 		_hmiVersion.value = displayedHmiVersion
 	}
 
+	private var tunnelWaitExpired = false
+
+	private fun clearTunnelHint() {
+		_bclReadyTimer?.cancel()
+		_bclReadyTimer = null
+		tunnelWaitExpired = false
+		_hintBclDisconnected.value = { "" }
+	}
+
+	private fun tunnelHint(): Int = with(connection) {
+		val brand = btCarBrand
+		val usb = isUsbAccessoryConnected
+		val bmw = isBMWMineInstalled && (brand == "BMW" || usb)
+		val mini = isMiniMineInstalled && (brand == "MINI" || usb)
+		when {
+			(bmw && isBMWConnectedInstalled) || (mini && isMiniConnectedInstalled) -> R.string.connection_app_conflict
+			usb -> R.string.connection_usb_waiting
+			bmw && requiresNearbyPermission && !isBMWMineDevicePermission -> R.string.connection_bmw_nearby
+			mini && requiresNearbyPermission && !isMiniMineDevicePermission -> R.string.connection_mini_nearby
+			bmw -> R.string.txt_setup_enable_bmwmine
+			mini -> R.string.txt_setup_enable_minimine
+			else -> R.string.txt_setup_enable_bclspp_usb
+		}
+	}
+
 	fun onPause() {
+		clearTunnelHint()
 		// clear boolean statuses to stop animations
 		_isBtConnected.value = false
 		_isA2dpConnected.value = false

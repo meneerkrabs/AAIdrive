@@ -140,7 +140,7 @@
                         android:layout_weight="1"
                         android:paddingTop="12dp"
                         android:paddingBottom="12dp"
-                        android:text="@string/txt_setup_spp_disconnected" />
+                        android:text="@{viewModel.bluetoothAppsHint}" />
                 </LinearLayout>
             </LinearLayout>
 
@@ -232,7 +232,7 @@
                             android:layout_weight="1"
                             android:paddingTop="12dp"
                             android:paddingBottom="12dp"
-                            android:text="@string/txt_setup_usb_connected" />
+                            android:text="@string/connection_usb_unknown" />
                     </LinearLayout>
                     <TextView
                         android:layout_width="wrap_content"
@@ -458,6 +458,12 @@
                     android:text="@{viewModel.carConnectionText}" />
             </LinearLayout>
         </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="@{viewModel.isBmwId7()}"
+            android:text="@string/connection_id7_reported" />
 
         <!-- END OF SETUP DEBUGGING -->
     </LinearLayout>

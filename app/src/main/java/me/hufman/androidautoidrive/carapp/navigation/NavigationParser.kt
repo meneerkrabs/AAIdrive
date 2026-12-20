@@ -137,10 +137,34 @@ class NavigationParser(val addressSearcher: AddressSearcher, val redirector: URL
 		if (url.startsWith("geo:")) return parseGeoUrl(url)
 		if (url.startsWith("google.navigation:")) return parseGoogleUri(url)
 		if (url.startsWith("http")) {
+			val uri = parseUri(url)
+			if (uri.host.equals("waze.com", true) || uri.host.equals("www.waze.com", true)) {
+				return parseWazeUrl(uri)
+			}
 			return parsePlusUrl(url) ?:
 				parseGoogleUrl(url)
 		}
 		return null
+	}
+
+	// Public Waze deep links only. Don't infer destinations from opaque share IDs or favorites.
+	private suspend fun parseWazeUrl(uri: URI): Address? {
+		if (uri.scheme != "https" || uri.rawUserInfo != null || uri.port != -1 ||
+				uri.rawPath !in listOf("/ul", "/ul/")) return null
+		val params = mutableMapOf<String, String>()
+		for (field in uri.rawQuery?.split('&') ?: return null) {
+			val key = URLDecoder.decode(field.substringBefore('='), "UTF-8")
+			if (key != "q" && key != "ll") continue
+			if (key in params) return null
+			params[key] = URLDecoder.decode(field.substringAfter('=', ""), "UTF-8").trim()
+		}
+		params["ll"]?.let {
+			val point = parseCoordinates(it) ?: return null
+			if (point.latitude == 0.0 && point.longitude == 0.0) return null
+			return latlongToAddress(point)
+		}
+		val query = params["q"]?.takeIf { it.isNotBlank() } ?: return null
+		return addressSearcher.searchAsync(query)
 	}
 
 	private suspend fun parseGeoUrl(url: String): Address? {

@@ -231,10 +231,11 @@ class CDSMetrics(val carInfo: CarInformation) {
 			else -> "-$a-"
 		}
 	}
-	val drivingGear = carInfo.cdsData.flow[CDS.DRIVING.GEAR].mapNotNull { it ->
-		it.tryAsJsonPrimitive("gear")?.tryAsInt?.takeIf { it > 0 }
+	val drivingGearName = carInfo.cdsData.flow[CDS.DRIVING.GEAR].map { update ->
+		// Clear stale labels on invalid samples instead of retaining the last known gear.
+		val gear = update.tryAsJsonPrimitive("gear")?.tryAsDouble
+		if (gear != null && gear == gear.toInt().toDouble()) gearLabel(gear.toInt()) else "-"
 	}
-	val drivingGearName = drivingGear.map { gearLabel(it) }
 
 	val speedActual = carInfo.cdsData.flow[CDS.DRIVING.SPEEDACTUAL].mapNotNull {
 		it.tryAsJsonPrimitive("speedActual")?.tryAsDouble

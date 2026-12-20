@@ -366,7 +366,8 @@ class NotificationApp(val iDriveConnectionStatus: IDriveConnectionStatus, val se
 		}
 
 		fun onNotification(sbn: CarNotification) {
-			if (sbn.isNavigation) return // a queued alert may now refer to a live guidance update
+			// Check at delivery time: a queued alert may now be guidance or muted.
+			if (sbn.isNavigation || notificationSettings.isMuted(sbn.packageName)) return
 
 			// only show if we haven't popped it before
 			val alreadyShown = readHistory.contains(sbn)
@@ -446,6 +447,11 @@ class ShowNotificationController(val detailsView: DetailsView, val focusTriggerC
 	 * For other uses, this focus event may work less reliably
 	 */
 	fun showFromFocusEvent(notification: CarNotification?, recreate: Boolean): Boolean {
+		if (detailsView.visible && notification?.equalsKey(detailsView.selectedNotification) == true) {
+			// A second ID5 focus request for the same item only needs a data refresh.
+			detailsView.redraw()
+			return true
+		}
 		notification?.also { detailsView.selectedNotification = it }
 		return focusTriggerController.focusState(detailsView.state, recreate)
 	}

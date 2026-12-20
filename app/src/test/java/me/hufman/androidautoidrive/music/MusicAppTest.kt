@@ -448,6 +448,125 @@ class MusicAppTest {
 	}
 
 	@Test
+	fun testBufferingAndLateArtwork() {
+		val server = MockBMWRemotingServer()
+		val app = RHMIApplicationEtch(server, 1)
+		app.loadFromXML(carAppResources.getUiDescription()!!.readBytes())
+		val view = PlaybackView(app.states[IDs.PLAYBACK_STATE]!!, musicController, emptyMap(), phoneAppResources, graphicsHelpers, MusicImageIDsMultimedia, mock())
+		val song = object : MusicMetadata(title = "Title") {
+			override var coverArt: Bitmap? = null
+		}
+		whenever(musicController.getMetadata()) doReturn song
+		whenever(musicController.getPlaybackPosition()) doReturn PlaybackPosition(false, true, 0, 5000, 10000)
+		view.redraw()
+		assertEquals("--:--", server.data[IDs.TIME_NUMBER_SMALL_MODEL])
+		assertEquals("--:--", server.data[IDs.TIME_NUMBER_LARGE_MODEL])
+		assertEquals(50, server.data[IDs.TIME_GAUGE_MODEL])
+		song.coverArt = mock()
+		whenever(musicController.getPlaybackPosition()) doReturn PlaybackPosition(false, false, 0, 6000, 10000)
+		view.redraw()
+		assertEquals("  0:06", server.data[IDs.TIME_NUMBER_LARGE_MODEL])
+		assertEquals(60, server.data[IDs.TIME_GAUGE_MODEL])
+		assertNotNull(server.data[IDs.COVERART_LARGE_MODEL])
+		assertNotNull(server.data[IDs.COVERART_SMALL_MODEL])
+		view.redraw()
+		verify(graphicsHelpers).compress(song.coverArt!!, 320, 320, quality = 65)
+	}
+
+	@Test
+	fun testPlaybackQueueFallback() {
+		val server = MockBMWRemotingServer()
+		val app = RHMIApplicationEtch(server, 1)
+		app.loadFromXML(carAppResources.getUiDescription()!!.readBytes())
+		val view = PlaybackView(app.states[IDs.PLAYBACK_STATE]!!, musicController, emptyMap(), phoneAppResources, graphicsHelpers, MusicImageIDsMultimedia, mock())
+		whenever(musicController.getMetadata()) doReturn MusicMetadata(queueId = 42, title = "Track", artist = "Track")
+		val icon = mock<Bitmap>()
+		val entry = MusicMetadata(queueId = 42, title = "Track", artist = "Performer", album = "Record", icon = icon)
+		whenever(musicController.getQueue()) doReturn QueueMetadata(songs = listOf(MusicMetadata.copy(entry, title = "Other")))
+		view.redraw()
+		assertNull(server.data[IDs.COVERART_LARGE_MODEL])
+		whenever(musicController.getQueue()) doReturn QueueMetadata(songs = listOf(entry))
+		view.redraw()
+		assertEquals("Performer", server.data[IDs.ARTIST_LARGE_MODEL])
+		assertEquals("Record", server.data[IDs.ALBUM_LARGE_MODEL])
+		verify(graphicsHelpers).compress(icon, 320, 320, quality = 65)
+	}
+
+	@Test
+	fun testFilterArtistSubtitleAndAlbum() {
+		val app = RHMIApplicationEtch(MockBMWRemotingServer(), 1)
+		app.loadFromXML(carAppResources.getUiDescription()!!.readBytes())
+		val item = MusicMetadata(title = "Track", subtitle = "Björk", album = "Debut")
+		val model = BrowsePageModel("Artists", CompletableDeferred(listOf(item)), null, false, false, true, false)
+		val filter = FilterInputView(app.states[IDs.INPUT_STATE]!!, mock(), model)
+		filter.show()
+		for (query in listOf("bjork", "DEBUT")) {
+			filter.inputState!!.onEntry(query)
+			assertEquals(listOf(item), filter.inputState!!.suggestions)
+		}
+	}
+
+	@Test
+	fun testArtistSearchAndRecall() {
+		val server = MockBMWRemotingServer()
+		val app = RHMIApplicationEtch(server, 1)
+		app.loadFromXML(carAppResources.getUiDescription()!!.readBytes())
+		val browse = BrowseView(listOf(app.states[IDs.BROWSE1_STATE]!!, app.states[IDs.BROWSE2_STATE]!!), musicController, MusicImageIDsMultimedia, graphicsHelpers)
+		browse.initWidgets(mock(), app.states[IDs.INPUT_STATE]!!)
+		whenever(musicController.currentAppInfo) doReturn MusicAppInfo("Player", mock(), "package", "class").apply { searchable = true }
+		whenever(musicController.browseAsync(anyOrNull())) doAnswer { CompletableDeferred(emptyList()) }
+		val results = listOf(MusicMetadata(title = "Result", playable = true))
+		whenever(musicController.searchAsync("Artist")) doAnswer { CompletableDeferred(results) }
+		val root = app.states[IDs.BROWSE1_STATE]!!
+		root.focusCallback!!.onFocus(true)
+		browse.openSearchInput()
+		app.states[IDs.INPUT_STATE]!!.focusCallback!!.onFocus(true)
+		assertEquals("Artist", (server.data[IDs.INPUT_SUGGEST_MODEL] as BMWRemoting.RHMIDataTable).data.first()[0])
+		app.components[IDs.INPUT_COMPONENT]!!.asInput()!!.getSuggestAction()!!.asRAAction()!!.rhmiActionCallback!!.onActionEvent(mapOf(1.toByte() to 0))
+		assertEquals(results, runBlocking { browse.stack.last().pageModel!!.contents.await() })
+		root.focusCallback!!.onFocus(true)
+		val actions = (server.data[IDs.BROWSE1_ACTIONS_MODEL] as BMWRemoting.RHMIDataTable).data.map { it[2] }
+		assertTrue(actions.contains(L.MUSIC_SEARCH_RESULTS_LABEL))
+		app.components[IDs.BROWSE1_ACTIONS_COMPONENT]!!.asList()!!.getAction()!!.asRAAction()!!.rhmiActionCallback!!.onActionEvent(mapOf(1.toByte() to actions.indexOf(L.MUSIC_SEARCH_RESULTS_LABEL)))
+		assertEquals(results, runBlocking { browse.stack.last().pageModel!!.contents.await() })
+		verify(musicController).searchAsync("Artist")
+		whenever(musicController.currentAppInfo) doReturn MusicAppInfo("Other", mock(), "other", "class").apply { searchable = true }
+		root.focusCallback!!.onFocus(true)
+		assertFalse((server.data[IDs.BROWSE1_ACTIONS_MODEL] as BMWRemoting.RHMIDataTable).data.any { it[2] == L.MUSIC_SEARCH_RESULTS_LABEL })
+	}
+
+	@Test
+	fun testId4TitleFirst() {
+		val server = MockBMWRemotingServer()
+		val app = RHMIApplicationEtch(server, 1)
+		app.loadFromXML(carAppResources.getUiDescription()!!.readBytes())
+		val global = GlobalMetadata(app, musicController, isId4 = true)
+		global.redraw()
+		assertEquals("Title", server.data[IDs.GLOBAL_ARTIST_MODEL])
+		assertEquals("Artist", server.data[IDs.GLOBAL_TRACK_MODEL])
+		assertEquals("Title", server.data[IDs.IC_TRACK_MODEL])
+		whenever(musicController.getMetadata()) doReturn MusicMetadata(artist = "Radio")
+		global.redraw()
+		assertEquals("Radio", server.data[IDs.GLOBAL_ARTIST_MODEL])
+		assertEquals("Radio", server.data[IDs.IC_TRACK_MODEL])
+	}
+
+	@Test
+	fun testLongQueueTitle() {
+		val server = MockBMWRemotingServer()
+		val app = RHMIApplicationEtch(server, 1)
+		app.loadFromXML(carAppResources.getUiDescription()!!.readBytes())
+		val queue = EnqueuedView(app.states[IDs.QUEUE_STATE]!!, musicController, graphicsHelpers, MusicImageIDsMultimedia)
+		val title = "A weekly podcast series: episode 42"
+		val song = MusicMetadata(queueId = 10, title = title, artist = "Host")
+		whenever(musicController.getQueue()) doReturn QueueMetadata(songs = listOf(song))
+		queue.show()
+		queue.listComponent.requestDataCallback!!.onRequestData(0, 1)
+		val rows = server.data[IDs.QUEUE_LIST_MODEL] as BMWRemoting.RHMIDataTable
+		assertEquals("$title\nHost", rows.data.first()[3])
+	}
+
+	@Test
 	fun testGlobalRedraw() {
 		val mockServer = MockBMWRemotingServer()
 		val app = RHMIApplicationEtch(mockServer, 1)
@@ -514,6 +633,10 @@ class MusicAppTest {
 		// verify things happened
 		verify(musicController, atLeastOnce()).getMetadata()
 		assertNotNull(mockServer.data[IDs.APPICON_MODEL])
+		val logo = argumentCaptor<PlaybackLogo>()
+		verify(graphicsHelpers).compress(logo.capture(), eq(200), eq(50), eq(false), eq(100))
+		assertEquals("Test2", logo.firstValue.label)
+		assertSame(musicController.currentAppInfo!!.icon, logo.firstValue.icon)
 		assertEquals("Bitmap{320x320}", ((mockServer.data[IDs.COVERART_LARGE_MODEL] as BMWRemoting.RHMIResourceData).data as ByteArray).toString(Charset.defaultCharset()))
 		assertEquals("Bitmap{200x200}", ((mockServer.data[IDs.COVERART_SMALL_MODEL] as BMWRemoting.RHMIResourceData).data as ByteArray).toString(Charset.defaultCharset()))
 		assertEquals("Artist", mockServer.data[IDs.ARTIST_LARGE_MODEL])

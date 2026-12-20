@@ -29,16 +29,18 @@ jobs:
         run: |
           bash -e .github/actions/download-externals-action/download.sh
           (cd external && sha256sum --check dependencies.sha256)
-      - name: Assemble non-analytics phone navigation APK
-        run: ./gradlew --no-daemon --max-workers=2 :app:assembleNomapNonalyticsFullDebug
-      - name: Check signature and calculate checksum
+      - name: Assemble four ABI outputs plus universal
+        run: ./gradlew --no-daemon --max-workers=2 -PdriveAbiSplits=true :app:assembleNomapNonalyticsFullDebug
+      - name: Validate variant, ABI filters, native libraries and signatures
         run: |
           set -euo pipefail
-          mkdir -p dist
-          cp app/build/outputs/apk/nomapNonalyticsFull/debug/*.apk dist/AAIdrive-plus-nomap-nonalytics-debug.apk
+          python3 -B .github/scripts/test_package_apks.py
+          python3 .github/scripts/package_apks.py app/build/outputs/apk/nomapNonalyticsFull/debug dist
           cd dist
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose ./*.apk
-          sha256sum ./*.apk | tee SHA256SUMS
+          sha256sum --check SHA256SUMS
+          for file in ./*.apk; do
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify "$file"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: AAIdrive-plus-debug
@@ -47,4 +49,78 @@ jobs:
           compression-level: 0
           retention-days: 30
       - name: Run unit tests and compile optional maps
-        run: ./gradlew --no-daemon --max-workers=2 :app:testNomapNonalyticsFullDebugUnitTest :app:compileMapboxNonalyticsFullDebugKotlin :app:compileGmapNonalyticsFullDebugKotlin
+        run: >-
+          ./gradlew --no-daemon --max-workers=2 :app:testNomapNonalyticsFullDebugUnitTest
+          :app:compileMapboxNonalyticsFullDebugKotlin :app:compileGmapNonalyticsFullDebugKotlin
+          :app:testMapboxNonalyticsFullDebugUnitTest --tests '*MapboxNavControllerTest' --tests '*MapboxPlaceSearchTest'
+
+  android-contracts:
+    if: github.repository == 'meneerkrabs/AAIdrive'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 29
+            abi: x86
+          - api: 35
+            abi: x86_64
+    env:
+      AndroidAutoIdrive_SpotifyApiKey: 'unset'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Fetch and verify upstream build inputs
+        run: |
+          bash -e .github/actions/download-externals-action/download.sh
+          (cd external && sha256sum --check dependencies.sha256)
+      - name: Enable hardware acceleration on the disposable runner
+        run: sudo chown "$(id -un)" /dev/kvm
+      - name: Fetch pinned head-unit simulator
+        if: matrix.api == 35
+        uses: actions/checkout@v4
+        with:
+          repository: BimmerGestalt/Simulator-kt
+          ref: 698402015105fe74fe819502a5eae47d31b23954
+          path: build/headunit
+          persist-credentials: false
+      - name: Build simulator for the disposable Android 15 emulator
+        if: matrix.api == 35
+        working-directory: build/headunit
+        run: ./gradlew --no-daemon --max-workers=2 :app:assembleDebug
+      - name: Compile instrumentation before starting the emulator
+        run: CI=false ./gradlew -PdriveDeviceTests=true --max-workers=2 :app:assembleNomapNonalyticsFullDebug :app:assembleNomapNonalyticsFullDebugAndroidTest
+      - name: Check provider intents and Android notification contracts
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: ${{ matrix.abi }}
+          target: default
+          profile: pixel_2
+          disable-animations: true
+          emulator-port: 5554
+          script: |
+            CI=false ./gradlew -PdriveDeviceTests=true --max-workers=2 :app:connectedNomapNonalyticsFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.hufman.androidautoidrive.PhoneNavigationContractTest
+            if [ "${{ matrix.api }}" = "35" ]; then adb -s emulator-5554 install build/headunit/app/build/outputs/apk/debug/app-debug.apk && adb -s emulator-5554 shell wm user-rotation lock 1 && python3 .github/scripts/simulator_test.py emulator-5554 build/drive-evidence; fi
+      - name: Check device results
+        run: python3 .github/scripts/verify_device_tests.py app/build/outputs/androidTest-results/connected
+      - name: Keep Android test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-contracts-${{ matrix.api }}-${{ matrix.abi }}
+          path: |
+            app/build/outputs/androidTest-results/connected/**/TEST-*.xml
+            app/build/reports/androidTests/connected/
+            app/build/test-results/testNomapNonalyticsFullDebugUnitTest/TEST-*.HeadunitNavigationTest.xml
+            build/drive-evidence/*.png
+          if-no-files-found: warn
+          retention-days: 7

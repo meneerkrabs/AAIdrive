@@ -29,6 +29,10 @@ fun Notification.isGroupSummary(): Boolean {
 	return this.group != null && (this.flags and FLAG_GROUP_SUMMARY) != 0
 }
 
+// getRanking leaves its output object unchanged when the key is absent.
+internal fun NotificationListenerService.RankingMap.lookup(key: String, output: NotificationListenerService.Ranking) =
+		output.takeIf { getRanking(key, it) }
+
 class NotificationListenerServiceImpl: NotificationListenerService() {
 	companion object {
 		const val TAG = "IDriveNotifications"
@@ -163,20 +167,17 @@ class NotificationListenerServiceImpl: NotificationListenerService() {
 			Log.i(TAG, "Notification removed: ${sbn?.notification?.extras?.get("android.title")}")
 		}
 		super.onNotificationRemoved(sbn, rankingMap)
-		updateNotificationList(sbn?.key)
+		updateNotificationList(sbn?.key, rankingMap)
 	}
 
 	override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
 		if (!iDriveConnectionReceiver.isConnected) return
-		val ranking = if (sbn != null && rankingMap != null) {
-			rankingMap.getRanking(sbn.key, this.ranking)
-			ranking
-		} else null
+		val ranking = sbn?.let { rankingMap?.lookup(it.key, this.ranking) }
 
 		if (LOG_NOTIFICATIONS && sbn != null) {
 			dumpNotification("Notification posted", sbn, ranking)
 		}
-		updateNotificationList()
+		updateNotificationList(rankings = rankingMap)
 
 		val shouldPopup = notificationParser.shouldPopupNotification(sbn, ranking)
 		if (sbn != null && shouldPopup) {
@@ -186,7 +187,24 @@ class NotificationListenerServiceImpl: NotificationListenerService() {
 		super.onNotificationPosted(sbn, rankingMap)
 	}
 
-	fun updateNotificationList(removedKey: String? = null) {
+	override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
+		if (iDriveConnectionReceiver.isConnected) {
+			// Late assistant responses are read when opening Reply. Never trigger a new alert.
+			updateSmartReplies(NotificationsState.cloneNotifications(), rankingMap)
+		}
+	}
+
+	private fun updateSmartReplies(current: List<CarNotification>, rankings: RankingMap?) {
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+		val output = Ranking()
+		current.forEach { message ->
+			if (message.actions.any { it.allowGeneratedReplies }) {
+				message.updateSmartReplies(rankings?.lookup(message.key, output))
+			}
+		}
+	}
+
+	fun updateNotificationList(removedKey: String? = null, rankings: RankingMap? = null) {
 		if (!iDriveConnectionReceiver.isConnected) return
 		val notifications = try {
 			activeNotifications ?: emptyArray()
@@ -203,6 +221,9 @@ class NotificationListenerServiceImpl: NotificationListenerService() {
 				Log.w(TAG, "Unable to parse notification: ${e.javaClass.simpleName}")
 				null
 			}
+		}
+		if (current.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+			updateSmartReplies(current, rankings ?: currentRanking)
 		}
 		NotificationsState.replaceNotifications(current)
 		carController.onUpdatedList(removedKey)

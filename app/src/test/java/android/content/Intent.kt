@@ -1,6 +1,11 @@
 package android.content
 
 class Intent(val action: String) {
+	companion object {
+		const val ACTION_VOICE_COMMAND = "android.intent.action.VOICE_COMMAND"
+		const val ACTION_ASSIST = "android.intent.action.ASSIST"
+	}
+
 	var packageName = ""
 	val _extras = HashMap<String, Any>()
 	var flags: Int = 0

@@ -1,0 +1,4 @@
+<resources>
+    <string name="notification_alert_apps">Apps voor waarschuwingen kiezen</string>
+    <string name="notification_alert_apps_info">Aangevinkte apps mogen je in de auto waarschuwen. Andere apps blijven zichtbaar in de lijst. Telefooninstellingen en Niet storen blijven gelden.</string>
+</resources>

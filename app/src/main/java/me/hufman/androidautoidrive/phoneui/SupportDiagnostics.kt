@@ -1,5 +1,20 @@
 package me.hufman.androidautoidrive.phoneui
 
+import java.io.IOException
+import java.io.OutputStream
+
+internal fun saveDiagnostics(preview: String, open: () -> OutputStream?): Boolean {
+	return try {
+		val stream = open() ?: return false
+		stream.use { it.write(preview.toByteArray(Charsets.UTF_8)) }
+		true
+	} catch (_: IOException) {
+		false
+	} catch (_: SecurityException) {
+		false
+	}
+}
+
 // Keep this allowlist typed: never serialize raw preferences, car data or logs.
 internal fun supportDiagnostics(
 	versionName: String, versionCode: Int, androidApi: Int,

@@ -93,7 +93,7 @@ class MusicApp(val iDriveConnectionStatus: IDriveConnectionStatus, val securityA
 			browseView = BrowseView(listOf(unclaimedStates.removeFirst { BrowseView.fits(it) }, unclaimedStates.removeFirst { BrowseView.fits(it) }, unclaimedStates.removeFirst { BrowseView.fits(it) }), musicController, musicImageIDs, graphicsHelpers)
 			inputState = unclaimedStates.removeFirst { it.componentsList.filterIsInstance<RHMIComponent.Input>().firstOrNull()?.suggestModel ?: 0 > 0 }
 			customActionsView = CustomActionsView(unclaimedStates.removeFirst { CustomActionsView.fits(it) }, graphicsHelpers, musicController)
-			globalMetadata = GlobalMetadata(carApp, musicController)
+			globalMetadata = GlobalMetadata(carApp, musicController, musicAppMode.isId4())
 
 			Log.i(TAG, "Selected state ${appSwitcherView.state.id} for App Switcher")
 			Log.i(TAG, "Selected state ${playbackView.state.id} for Playback")

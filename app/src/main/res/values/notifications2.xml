@@ -1,0 +1,4 @@
+<resources>
+    <string name="notification_alert_apps">Choose apps for alerts</string>
+    <string name="notification_alert_apps_info">Checked apps can alert you in the car. Unchecked apps still appear in the list. Phone settings and Do Not Disturb still apply.</string>
+</resources>

@@ -10,6 +10,16 @@ class SupportDiagnosticsTest {
 		idriveConnected = connected, notifications = true, calendar = false, maps = true
 	)
 
+	@Test fun saveWritesExactlyTheReviewedReport() {
+		val preview = report("v1.5.2-private")
+		val destination = java.io.ByteArrayOutputStream()
+		assertEquals(true, saveDiagnostics(preview) { destination })
+		assertEquals(preview, destination.toString("UTF-8"))
+		assertEquals(false, saveDiagnostics(preview) { null })
+		assertEquals(false, saveDiagnostics(preview) { throw java.io.IOException() })
+		assertEquals(false, saveDiagnostics(preview) { throw SecurityException() })
+	}
+
 	@Test fun onlyApprovedFieldsAreShared() {
 		assertEquals("""AAIdrive 1.5.2 (123)
 			|Android API: 35

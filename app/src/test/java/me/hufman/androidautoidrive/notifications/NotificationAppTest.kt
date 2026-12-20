@@ -387,6 +387,60 @@ class NotificationAppTest {
 	}
 
 	@Test
+	fun testMessagingConversationWithoutStandardTitle() {
+		setFinalStatic(Build.VERSION::class.java.getField("SDK_INT"), 28)
+		val parser = NotificationParser(mock(), phoneAppResources, mock())
+		val chat = createNotification("", null, "Preview", "", true, "com.whatsapp")
+		val extras = chat.notification.extras
+		whenever(extras.getString(Notification.EXTRA_TEMPLATE)) doReturn "android.app.Notification\$MessagingStyle"
+		whenever(extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)) doReturn "Group"
+		assertTrue(parser.shouldShowNotification(chat))
+		val parsed = parser.summarizeNotification(chat)
+		assertEquals("Group", parsed.title)
+		assertEquals("Preview", parsed.text)
+		whenever(chat.notification.group) doReturn "messages"
+		chat.notification.flags = FLAG_GROUP_SUMMARY
+		assertFalse(parser.shouldShowNotification(chat))
+	}
+
+	@Test
+	fun testFastReturnDoesNotReopenReadout() {
+		val server = MockBMWRemotingServer()
+		IDriveConnection.mockRemotingServer = server
+		val app = NotificationApp(iDriveConnectionStatus, securityAccess, carAppResources, phoneAppResources, graphicsHelpers, carNotificationController, audioPlayer, notificationSettings)
+		val message = createNotificationObject("Title", "First", true)
+		NotificationsState.replaceNotifications(listOf(message))
+		app.readoutInteractions.readoutController = readoutController
+		whenever(readoutController.isActive) doReturn true
+		app.readoutInteractions.currentNotification = message
+		app.viewList.entryButtonTimestamp = System.currentTimeMillis()
+		app.viewList.state.focusCallback!!.onFocus(true)
+		assertEquals(app.viewDetails.state.id, server.triggeredEvents[5]?.get(0.toByte()))
+		server.triggeredEvents.clear()
+		app.viewList.state.focusCallback!!.onFocus(false)
+		app.viewList.state.focusCallback!!.onFocus(true)
+		assertNull(server.triggeredEvents[5])
+		verify(readoutController).cancel()
+	}
+
+	@Test
+	fun testAlreadyVisibleDetailsRefreshWithoutRefocus() {
+		val server = MockBMWRemotingServer()
+		IDriveConnection.mockRemotingServer = server
+		val app = NotificationApp(iDriveConnectionStatus, securityAccess, carAppResources, phoneAppResources, graphicsHelpers, carNotificationController, audioPlayer, notificationSettings)
+		val message = createNotificationObject("Title", "First", true)
+		NotificationsState.replaceNotifications(listOf(message))
+		app.viewDetails.selectedNotification = message
+		app.viewDetails.state.focusCallback!!.onFocus(true)
+		server.triggeredEvents.clear()
+		val update = createNotificationObject("Title", "Updated", true)
+		NotificationsState.replaceNotifications(listOf(update))
+		assertTrue(app.showNotificationController.showFromFocusEvent(update, true))
+		assertSame(update, app.viewDetails.selectedNotification)
+		assertNull(server.triggeredEvents[app.focusTriggerController.focusEvent.id])
+	}
+
+	@Test
 	fun testSummaryEmptyText() {
 		val notification = createNotification("Ticker Text", "Title", null, "Summary", true)
 		val notificationObject = NotificationParser(mock(), phoneAppResources, mock()).summarizeNotification(notification)
@@ -420,7 +474,7 @@ class NotificationAppTest {
 	@Test
 	fun testNavigationFilteringAndExtras() {
 		val parser = NotificationParser(mock(), phoneAppResources, mock())
-		for (provider in listOf("com.google.android.apps.maps", "com.waze", "nl.flitsmeister")) {
+		for (provider in listOf("com.google.android.apps.maps", "com.waze", "nl.flitsmeister", "pl.neptis.yanosik.mobi.android")) {
 			val route = createNotification("", null, "Turn left", "ETA 16:40", packageName = provider)
 			route.notification.actions = null
 			whenever(route.isOngoing) doReturn true
@@ -620,6 +674,68 @@ class NotificationAppTest {
 
 		return CarNotification("me.hufman.androidautoidrive", "test$title", "Test AppName", mock(), clearable, usedNotifications,
 				title, text, mock(), sidePicture, picture, pictureUri, mock())
+	}
+
+	@Test
+	fun testAppAlertSelection() {
+		val server = MockBMWRemotingServer()
+		IDriveConnection.mockRemotingServer = server
+		val settings = NotificationSettings(emptyMap(), mock(), appSettings)
+		val app = NotificationApp(iDriveConnectionStatus, securityAccess, carAppResources, phoneAppResources, graphicsHelpers, carNotificationController, audioPlayer, settings)
+		val message = createNotificationObject("Muted", "Message")
+		NotificationsState.replaceNotifications(listOf(message))
+		val muted = StoredSet(appSettings, AppSettings.KEYS.NOTIFICATIONS_MUTED_APPS)
+		muted.add(message.packageName)
+		assertTrue(NotificationSettings(emptyMap(), mock(), appSettings).isMuted(message.packageName))
+		assertFalse(settings.isMuted(message.packageName + ".other"))
+		app.notificationListener.onNewNotification(message.key)
+		assertNull(app.viewPopup.currentNotification)
+		assertNull(app.viewList.mostInterestingNotification)
+		assertSame(message, NotificationsState.getNotificationByKey(message.key))
+		verifyNoInteractions(audioPlayer)
+		muted.remove(message.packageName)
+		val next = createNotificationObject("Next", "Message")
+		app.notificationListener.onNotification(next)
+		assertSame(next, app.viewPopup.currentNotification)
+	}
+
+	@Test
+	fun testRankingSmartReplies() {
+		setFinalStatic(Build.VERSION::class.java.getField("SDK_INT"), 30)
+		val chat = createNotification("", "Chat", "Text", "", true)
+		val input = mock<android.app.RemoteInput> {
+			on { allowFreeFormInput } doReturn true
+			on { choices } doReturn arrayOf<CharSequence>("Yes")
+		}
+		val action = chat.notification.actions[0]
+		whenever(action.remoteInputs) doReturn arrayOf(input)
+		whenever(action.allowGeneratedReplies) doReturn true
+		val parser = NotificationParser(mock(), phoneAppResources, mock())
+		val message = parser.summarizeNotification(chat)
+		val replies = ReplyControllerNotification(message, message.actions.single(), carNotificationController, listOf("Later", "Yes"))
+		assertEquals(listOf("Yes", "Later"), replies.getSuggestions(""))
+		val ranking = mock<NotificationListenerService.Ranking> {
+			on { smartReplies } doReturn listOf("Yes", " ", "No")
+		}
+		message.updateSmartReplies(ranking)
+		assertEquals(listOf("Yes", "No", "Later"), replies.getSuggestions(""))
+		assertEquals(listOf("Yes"), message.actions.single().suggestedReplies)
+		message.updateSmartReplies(null)
+		assertEquals(listOf("Yes", "Later"), replies.getSuggestions(""))
+		whenever(action.allowGeneratedReplies) doReturn false
+		val optedOut = parser.summarizeNotification(chat)
+		optedOut.updateSmartReplies(ranking)
+		assertEquals(listOf("Yes"), ReplyControllerNotification(optedOut, optedOut.actions.single(), carNotificationController, emptyList()).getSuggestions(""))
+		verifyNoInteractions(carNotificationController)
+	}
+
+	@Test
+	fun testMissingRankingDoesNotReusePreviousApp() {
+		val rankings = mock<NotificationListenerService.RankingMap>()
+		val previous = mock<NotificationListenerService.Ranking> { on { isAmbient } doReturn true }
+		whenever(rankings.getRanking("first", previous)) doReturn true
+		assertSame(previous, rankings.lookup("first", previous))
+		assertNull(rankings.lookup("second", previous))
 	}
 
 	@Test
@@ -1249,51 +1365,40 @@ class NotificationAppTest {
 		val mockServer = MockBMWRemotingServer()
 		IDriveConnection.mockRemotingServer = mockServer
 		val app = NotificationApp(iDriveConnectionStatus, securityAccess, carAppResources, phoneAppResources, graphicsHelpers, carNotificationController, audioPlayer, notificationSettings)
-		val callbacks = IDriveConnection.mockRemotingClient as BMWRemotingClient
+		val car = RhmiInteractions(IDriveConnection.mockRemotingClient as BMWRemotingClient, app.rhmiHandle)
+		val list = app.viewList.state.id
+		val details = app.viewDetails.state.id
 
 		val notification = createNotificationObject("Title", "Text", false)
 		val notification2 = createNotificationObject("Title2", "Title2: Text2\nTest3", true)
 		NotificationsState.replaceNotifications(listOf(notification2))
 
-		// pretend that the car shows this menu, to generate the list
-		app.viewList.state.focusCallback?.onFocus(true)
+		car.focus(list)
 
 		val notificationsList = mockServer.data[386] as BMWRemoting.RHMIDataTable
 		assertEquals(1, notificationsList.numRows)
 
 		// click one of them
-		callbacks.rhmi_onActionEvent(1, "Dont care", 161, mapOf(1.toByte() to 0))
-		assertEquals(app.viewDetails.state.id, mockServer.data[163])
+		car.select(161, row = 0)
+		assertEquals(details, mockServer.data[163])
 		assertEquals(notification2, app.viewDetails.selectedNotification)
 
-		// shows the details view
-		callbacks.rhmi_onHmiEvent(1, "unused", app.viewList.state.id, 1, mapOf(4.toByte() to false))
-		callbacks.rhmi_onHmiEvent(1, "unused", app.viewDetails.state.id, 1, mapOf(4.toByte() to true))
-
+		car.navigate(list, details)
 		val titleList = mockServer.data[520] as BMWRemoting.RHMIDataTable
 		assertEquals("Title2", titleList.data[0][1])
 
-		// user leaves
-		callbacks.rhmi_onHmiEvent(1, "unused", app.viewDetails.state.id, 1, mapOf(4.toByte() to false))
-		callbacks.rhmi_onHmiEvent(1, "unused", app.viewDetails.state.id, 11, mapOf(4.toByte() to false))
-
-		// clears the display
+		car.leave(details)
 		val emptyTitleList = mockServer.data[520] as BMWRemoting.RHMIDataTable
 		assertEquals(0, emptyTitleList.totalRows)
 
 		// new notifications have shown up
 		NotificationsState.replaceNotifications(listOf(notification, notification2))
+		car.focus(list)
+		car.select(161, row = 0, bookmark = true)
 
-		// user clicks bookmark into the list
-		callbacks.rhmi_onHmiEvent(1, "unused", app.viewList.state.id, 1, mapOf(4.toByte() to true))
-		callbacks.rhmi_onActionEvent(1, "Dont care", 161, mapOf(1.toByte() to 0, 43.toByte() to 2))
-
-		// it technically clicked the 0th item, but don't change the selectedNotification
+		// The bookmark should keep the selected notification even though row 0 changed.
 		assertEquals(notification2, app.viewDetails.selectedNotification)
-
-		// show the details view
-		callbacks.rhmi_onHmiEvent(1, "unused", app.viewList.state.id, 1, mapOf(4.toByte() to false))
-		callbacks.rhmi_onHmiEvent(1, "unused", app.viewDetails.state.id, 1, mapOf(4.toByte() to true))
+		car.navigate(list, details)
 
 		val newTitleList = mockServer.data[520] as BMWRemoting.RHMIDataTable
 		assertEquals("Title2", newTitleList.data[0][1])

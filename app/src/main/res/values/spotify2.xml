@@ -1,0 +1,4 @@
+<resources>
+    <string name="spotify_pause">Pause Spotify</string>
+    <string name="spotify_resume">Resume Spotify</string>
+</resources>

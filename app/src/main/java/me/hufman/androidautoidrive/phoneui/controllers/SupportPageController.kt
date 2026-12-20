@@ -13,7 +13,7 @@ import me.hufman.androidautoidrive.R
 import me.hufman.androidautoidrive.phoneui.DonationRequest
 import me.hufman.androidautoidrive.phoneui.supportDiagnostics
 
-class SupportPageController {
+class SupportPageController(private val saveReport: (String) -> Unit) {
 	fun onClickDiagnostics(view: View) {
 		val context = view.context
 		val security = SecurityAccess.getInstance(context.applicationContext)
@@ -33,6 +33,7 @@ class SupportPageController {
 			.setTitle(R.string.diagnostics_preview)
 			.setMessage(report)
 			.setNegativeButton(android.R.string.cancel, null)
+			.setNeutralButton(R.string.diagnostics_save) { _, _ -> saveReport(report) }
 			.setPositiveButton(R.string.diagnostics_share) { _, _ ->
 				val send = Intent(Intent.ACTION_SEND).apply {
 					type = "text/plain"

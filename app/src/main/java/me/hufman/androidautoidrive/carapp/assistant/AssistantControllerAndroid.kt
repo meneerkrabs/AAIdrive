@@ -1,7 +1,8 @@
 package me.hufman.androidautoidrive.carapp.assistant
 
 import android.Manifest
-import android.app.ActivityOptions
+import android.speech.RecognizerIntent
+import android.widget.Toast
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -67,56 +68,49 @@ open class AssistantControllerAndroid(val context: Context, val phoneAppResource
 	 * Triggers this given assistant in the appropriate manner for this version of Android
 	 */
 	override fun triggerAssistant(assistant: AssistantAppInfo) {
-		val intent = getVoiceIntent()
-		intent.setPackage(assistant.packageName)
-		intent.setFlags(FLAG_ACTIVITY_NEW_TASK)
-
-		// triggerNow only works on Android <10, or if the app itself is on screen
+		fun request(action: String) = Intent(action).setPackage(assistant.packageName).addFlags(FLAG_ACTIVITY_NEW_TASK).apply {
+			if (action == RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE) {
+				// The phone may be locked by the time the pending intent is delivered.
+				putExtra(RecognizerIntent.EXTRA_SECURE, true)
+			}
+		}
 		if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P || ApplicationCallbacks.visibleWindows.toInt() > 0) {
-			Log.i(TAG, "Triggering voice assistant ${assistant.packageName} directly")
-			triggerNow(intent)
+			val started = AssistantLaunch.start { context.applicationContext.startActivity(request(it)) }
+			if (!started) android.os.Handler(context.mainLooper).post {
+				Toast.makeText(context, R.string.assistant_launch_failed, Toast.LENGTH_LONG).show()
+			}
 		} else {
-			Log.i(TAG, "Triggering voice assistant ${assistant.packageName} through a Full Screen Intent")
-			triggerFullScreen(assistant, intent)
+			val targets = AssistantLaunch.actions.map(::request).filter { intent ->
+				context.packageManager.queryIntentActivitiesCompat(intent, PackageManager.MATCH_DEFAULT_ONLY).any {
+					it.activityInfo.exported && it.activityInfo.packageName == assistant.packageName &&
+						(it.activityInfo.permission?.let(context::checkSelfPermission) ?: PackageManager.PERMISSION_GRANTED) == PackageManager.PERMISSION_GRANTED
+				}
+			}
+			if (targets.isNotEmpty()) notifyAssistant(assistant, targets)
 		}
 	}
 
-	/**
-	 * Triggers this assistant with the naive startActivity method
-	 */
-	fun triggerNow(intent: Intent) {
-		try {
-			context.applicationContext.startActivity(intent)
-		} catch (e: Exception) {
-			e.printStackTrace()
+	private fun notifyAssistant(assistant: AssistantAppInfo, targets: List<Intent>) {
+		fun pending(intent: Intent) = PendingIntent.getActivity(context.applicationContext, 0, intent,
+			PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+		val fullScreenAllowed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+			context.getSystemService(NotificationManager::class.java).canUseFullScreenIntent()
+		} else {
+			context.checkSelfPermission(Manifest.permission.USE_FULL_SCREEN_INTENT) == PackageManager.PERMISSION_GRANTED
 		}
-	}
-
-	/**
-	 * Triggers a Full Screen Notification, which is needed to trigger the Assistant while the screen is off
-	 * This function is meant to be triggered via the car's UI, typically while the screen is off
-	 * If the screen is on, the Full Screen Notification will show as a Heads Up popup
-	 * and require that the user interact with it
-	 */
-	fun triggerFullScreen(assistant: AssistantAppInfo, intent: Intent) {
-		val activityOptions = ActivityOptions.makeBasic()
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-			activityOptions.setPendingIntentCreatorBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
-		}
-		val pendingIntent = PendingIntent.getActivity(context.applicationContext,
-				0, intent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-				activityOptions.toBundle())
 
 		val notificationBuilder = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
 				.setAutoCancel(true)
 				.setSmallIcon(R.drawable.ic_notify)
 				.setLargeIcon(Utils.getBitmap(assistant.icon, 192, 192))
 				.setContentTitle(context.getString(R.string.notification_assistant_tap, assistant.name))
-				.setContentText(context.getString(R.string.notification_assistant_description))
+				.setContentText(context.getString(R.string.assistant_tap_parked))
 				.setPriority(NotificationCompat.PRIORITY_HIGH)
-				.setCategory(NotificationCompat.CATEGORY_ALARM)     // shows even in DND mode
-				.setFullScreenIntent(pendingIntent, true)
-				.setTimeoutAfter(5000)
+				.setTimeoutAfter(30000)
+		AssistantLaunch.configureNotification(notificationBuilder, pending(targets.first()), fullScreenAllowed)
+		targets.drop(1).firstOrNull { it.action == RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE }?.let {
+			notificationBuilder.addAction(R.drawable.ic_notify, context.getString(R.string.assistant_voice_search), pending(it))
+		}
 		if (ActivityCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
 			NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notificationBuilder.build())
 		}

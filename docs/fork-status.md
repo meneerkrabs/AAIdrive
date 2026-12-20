@@ -1,80 +1,87 @@
 # Upstream issue status
 
-Snapshot of 62 open issues at `BimmerGestalt/AAIdrive` (baseline `cc81d8e`). These are upstream links, not issue IDs in this fork. No upstream issues have been closed. A change here is **not** evidence that the original hardware symptom is resolved.
+Snapshot of 62 open issues in BimmerGestalt/AAIdrive, starting at `cc81d8e`. The links identify upstream reports, not tickets in this fork. No upstream issue was closed by this work. **Implemented** means the specific behavior has regression coverage here, not that an owner has confirmed it in a vehicle. **Partial** includes diagnostics and mitigations that do not yet establish a fix.
 
-## Changes in this fork, including partial fixes (24)
+[Android and head-unit checks](emulator-tests.md) distinguish test inputs from live provider behavior. For device-only symptoms, please include the affected Android build, head unit and reproduction steps in a [fork report](https://github.com/meneerkrabs/AAIdrive/issues). Do not post personal data, precise routes, raw logs or credentials.
 
-| Upstream | Scope and remaining verification |
+## Implemented in the fork (3)
+
+| Upstream | Change, evidence and remaining work |
 | --- | --- |
-| [#957](https://github.com/BimmerGestalt/AAIdrive/issues/957) Spotify Playlist not fully loaded initially | Page until all tracks arrive, not just the first short page. Check 437 tracks on first open. |
-| [#954](https://github.com/BimmerGestalt/AAIdrive/issues/954) OneUI 8.5 kills app every 30 minutes | Restart after a sticky-service restart. Test on One UI for at least 30 minutes; this cannot prevent OEM process kills. |
-| [#939](https://github.com/BimmerGestalt/AAIdrive/issues/939) Doesn't connect to the car until you open the app | Resume discovery after service restart. Verify cold connection with the phone locked. |
-| [#917](https://github.com/BimmerGestalt/AAIdrive/issues/917) Cant browse/search Spotify library + Unable to grant "Ability to browse Spotify library" | Keep authorization after transient failures and individual 403s. Test account access and library search separately. |
-| [#911](https://github.com/BimmerGestalt/AAIdrive/issues/911) Wrong indication of gearbox mode BMW | Show the reported gear number, not a D/S prefix guessed from chassis mode. True selector mode remains unknown. |
-| [#797](https://github.com/BimmerGestalt/AAIdrive/issues/797) Unable to select a different song from a Spotify playlist that is playing | Select the correct duplicate queue entry. Compare two identical tracks in the middle of a playlist. |
-| [#796](https://github.com/BimmerGestalt/AAIdrive/issues/796) how to debug bluetooth problem for mybmw connect to car's app function | Share a redacted connection summary from Support; no Bluetooth trace. |
-| [#729](https://github.com/BimmerGestalt/AAIdrive/issues/729) AddressSearcher is blocking | Use cancellable async geocoding in the phone flow and a timeout. Calendar retains its synchronous interface. |
-| [#695](https://github.com/BimmerGestalt/AAIdrive/issues/695) Shuffle Current Play list and skipping | Use track URI for shuffled playback. Check repeat selections and context changes with Smart Shuffle. |
-| [#626](https://github.com/BimmerGestalt/AAIdrive/issues/626) Notifications show only once per app per session | Refresh notification state on removal and updated keys. Retest a second post from the same app. |
-| [#619](https://github.com/BimmerGestalt/AAIdrive/issues/619) AAIdrive disconnect after a while | Bounded discovery retry; verify with long drives and actual dropouts. |
-| [#584](https://github.com/BimmerGestalt/AAIdrive/issues/584) Spotify doesn't show any content without internet connection | Bound remote reads and retain partial queues; Spotify offline APIs still limit browsing. |
-| [#577](https://github.com/BimmerGestalt/AAIdrive/issues/577) Mapbox ETA and Remaining Distance Information | Estimate remaining route length and time from step geometry. Requires a separate Mapbox build and road test. |
-| [#539](https://github.com/BimmerGestalt/AAIdrive/issues/539) Custom Map navigation should include Next Turn information | Show the upcoming Mapbox instruction from route steps and hide guidance far off route. No automatic rerouting. |
-| [#536](https://github.com/BimmerGestalt/AAIdrive/issues/536) Widescreen map (and screen mirroring) crashes the headunit on EntryEvo_ID5 | Pace large frames, discard superseded windows. Verify on a parked EntryEvo ID5, starting in narrow mode. |
-| [#510](https://github.com/BimmerGestalt/AAIdrive/issues/510) App Only works when Phone is connected before engine start | Retry discovery when the service is restarted. Check both ignition and phone startup orders. |
-| [#464](https://github.com/BimmerGestalt/AAIdrive/issues/464) Spotify Artist Radio - skipToIndex not working | Use track URI on radio rather than relying on a stable index. Verify next-track context. |
-| [#377](https://github.com/BimmerGestalt/AAIdrive/issues/377) Always needs more translations | New controls have English and Dutch strings; the full translation backlog remains. |
-| [#338](https://github.com/BimmerGestalt/AAIdrive/issues/338) Adding an "Export Log" option  button | On-demand redacted diagnostics via the share sheet. Intentionally excludes raw logcat and message content. |
-| [#282](https://github.com/BimmerGestalt/AAIdrive/issues/282) Navigation integration | Phone launch and navigation notification display, not native Android Auto video projection. |
-| [#216](https://github.com/BimmerGestalt/AAIdrive/issues/216) Flitsmeister integration | Open Flitsmeister, try geo handoff and display navigation-category notifications. No direct speed-camera feed. |
-| [#134](https://github.com/BimmerGestalt/AAIdrive/issues/134) Readme could use a little revamp | Added fork-specific installation, build, navigation limits and issue tracking. |
-| [#21](https://github.com/BimmerGestalt/AAIdrive/issues/21) Refactor car event tests to be cleaner | Acknowledge earlier list writes in the multiple-focus test and assert on the actual asynchronous transport; wider cleanup pending. |
-| [#8](https://github.com/BimmerGestalt/AAIdrive/issues/8) Notification states get stacked up | Refresh the active item without repeatedly opening its details. Retest repeated notifications on iDrive. |
+| [#373](https://github.com/BimmerGestalt/AAIdrive/issues/373) Easily recall previous search results | `testArtistSearchAndRecall` verifies Browse reopens full results without a second provider call and clears recall on app change. In-memory only. |
+| [#362](https://github.com/BimmerGestalt/AAIdrive/issues/362) Spotify shortcut for search current artist | `testArtistSearchAndRecall` selects the current artist from empty Search and checks the query and results. Uses general search, not an albums-only provider query. |
+| [#13](https://github.com/BimmerGestalt/AAIdrive/issues/13) Implement a better UI for Buffering songs | `testBufferingAndLateArtwork` checks --:--, the last reported gauge position and return to normal elapsed time. The AudioHmi spinner remains enabled. |
 
-## Needs hardware, a provider or further evidence (23)
+## Partial changes or diagnostic coverage (50)
 
-| Upstream | Scope and remaining verification |
+| Upstream | Change, evidence and remaining work |
 | --- | --- |
-| [#951](https://github.com/BimmerGestalt/AAIdrive/issues/951) Google app does not launch on Samsung S24 FE | Check assistant resolution and Android background-start denial on the S24 FE. |
-| [#940](https://github.com/BimmerGestalt/AAIdrive/issues/940) AAIDrive with latest Mini app | Compare connection capabilities with current MINI app and head unit. |
-| [#927](https://github.com/BimmerGestalt/AAIdrive/issues/927) Navigazione | Confirm desired guidance and whether the head unit exposes navigation. |
-| [#923](https://github.com/BimmerGestalt/AAIdrive/issues/923) AAiDrive immediately disconnects upon loss of traction | Collect a time-correlated parked diagnostic after an occurrence. Do not induce traction loss. |
-| [#892](https://github.com/BimmerGestalt/AAIdrive/issues/892) Any way to connect without "My Mini" | Needs an alternative supported MINI connection mechanism. |
-| [#884](https://github.com/BimmerGestalt/AAIdrive/issues/884) Amazon music artwork intermittently displayed | Collect a media-session artwork change trace, not a Spotify queue trace. |
-| [#870](https://github.com/BimmerGestalt/AAIdrive/issues/870) Car information - display DPF information (active/requested regeneration) | Needs a verified diesel particulate filter signal on supported models. |
-| [#869](https://github.com/BimmerGestalt/AAIdrive/issues/869) BMW f34 2014 | Confirm Apps option and connection type on the F34. |
-| [#834](https://github.com/BimmerGestalt/AAIdrive/issues/834) ID4 - Google Pixel 7 Android 15 - USB device not supported | Test USB negotiation with Pixel 7 and ID4. |
-| [#816](https://github.com/BimmerGestalt/AAIdrive/issues/816) Id6 Samsung s23 ultra connection issues | Identify which My BMW connection step fails on ID6. |
-| [#793](https://github.com/BimmerGestalt/AAIdrive/issues/793) Galaxy S22 ultra causes my NBT unit to reboot. | Needs NBT diagnostics; do not reproduce a reboot while driving. |
-| [#772](https://github.com/BimmerGestalt/AAIdrive/issues/772) Notificaciones de Whasapp no aparecen en mi ID5 | Check notification access, visibility and WhatsApp channels on the reporting device. |
-| [#749](https://github.com/BimmerGestalt/AAIdrive/issues/749) Spotify GetPlaylistUri only works properly up to 50 user playlists | Existing code calls getNext(); confirm pagination past 50 with current service responses. |
-| [#728](https://github.com/BimmerGestalt/AAIdrive/issues/728) ID4 HUD Shows artist instead of track | Verify ID4 HUD field mapping against the same track on the main display. |
-| [#700](https://github.com/BimmerGestalt/AAIdrive/issues/700) Spotify search not working | Needs Spotify API access and an account-specific search test. |
-| [#595](https://github.com/BimmerGestalt/AAIdrive/issues/595) Wireless USB Connection? | Requires a separate wireless transport solution. |
-| [#588](https://github.com/BimmerGestalt/AAIdrive/issues/588) AAIDRIVE_LIKED_SONGS gets messed up | Compare liked tracks before and after resync with duplicates and unavailable tracks. |
-| [#469](https://github.com/BimmerGestalt/AAIdrive/issues/469) Assistant not working | Verify assistant launch permissions and foreground fallback on the target OS. |
-| [#452](https://github.com/BimmerGestalt/AAIdrive/issues/452) Sound Quality - HD Audio | Audio codecs and negotiation depend on the head unit and handset. |
-| [#417](https://github.com/BimmerGestalt/AAIdrive/issues/417) biblioteca (listas, artistas, canciones) de spotify vacia. | Recheck real Spotify scopes and regional catalog access. |
-| [#388](https://github.com/BimmerGestalt/AAIdrive/issues/388) Improve Spotify Free behavior | Check actual free-tier remote playback constraints. |
-| [#92](https://github.com/BimmerGestalt/AAIdrive/issues/92) Can the Connection Wizard detect IDrive7 somehow? | Requires an identifiable capability signal before a supported connection. |
-| [#69](https://github.com/BimmerGestalt/AAIdrive/issues/69) Integrate with HeadUnit Reloaded | Requires a separate projection receiver, not the current image transport. |
+| [#957](https://github.com/BimmerGestalt/AAIdrive/issues/957) Spotify Playlist not fully loaded initially | `retryEmptyPageAndKeepOriginalTotal` and `missingNextLinkResumesAtRawOffset` cover 437 entries. Neither detects a service consistently reporting only 350; capture first-open totals on ID5. |
+| [#954](https://github.com/BimmerGestalt/AAIdrive/issues/954) OneUI 8.5 kills app every 30 minutes | ConnectionRecoveryTest covers one extra discovery window for a configured gateway after sticky restart without Bluetooth. Verify One UI actually restarts the service after 30 minutes. |
+| [#951](https://github.com/BimmerGestalt/AAIdrive/issues/951) Google app does not launch on Samsung S24 FE | Retry rejected voice commands with hands-free search then Assist in the selected package. Duplicate handlers no longer cause an invalid cast. Test Google on S24 FE: a successful dispatch can still return silently. |
+| [#940](https://github.com/BimmerGestalt/AAIdrive/issues/940) AAIDrive with latest Mini app | ConnectionWizardTest checks MINI Nearby devices guidance and its removal after permission changes. Verify the current MINI app supplies a stable tunnel. |
+| [#927](https://github.com/BimmerGestalt/AAIdrive/issues/927) Navigazione | Mapbox keeps a valid overview when step decoding fails. MapboxNavControllerTest covers delayed location, malformed steps and stop. Check custom-map preference and actual route activation on the affected handset and head unit. |
+| [#923](https://github.com/BimmerGestalt/AAIdrive/issues/923) AAiDrive immediately disconnects upon loss of traction | ConnectionStatusModelTest re-arms guidance when the tunnel drops but USB stays attached. Check status while parked after a natural dropout; no traction trigger established. |
+| [#917](https://github.com/BimmerGestalt/AAIdrive/issues/917) Cant browse/search Spotify library + Unable to grant "Ability to browse Spotify library" | `forbiddenPlaylistDoesNotInvalidateSession` covers isolated denial. Grant UI still needs Android 16 and Spotify; authorization unchanged. |
+| [#911](https://github.com/BimmerGestalt/AAIdrive/issues/911) Wrong indication of gearbox mode BMW | Clear stale gear on missing, zero or fractional samples. GearDisplayTest covers gear and chassis mode updates. A verified selector signal is still needed for D/S. |
+| [#885](https://github.com/BimmerGestalt/AAIdrive/issues/885) Jellyfin features | `testFilterArtistSubtitleAndAlbum` covers accent-insensitive subtitle and album filtering. `testPlaybackQueueFallback` recovers fields from a matching queue ID and title. Verify Jellyfin supplies these fields. |
+| [#884](https://github.com/BimmerGestalt/AAIdrive/issues/884) Amazon music artwork intermittently displayed | `testBufferingAndLateArtwork` checks both image sizes after a late bitmap; `testPlaybackQueueFallback` checks queue art. Verify Amazon Music on the main and split displays. |
+| [#869](https://github.com/BimmerGestalt/AAIdrive/issues/869) BMW f34 2014 | ConnectionWizardTest distinguishes USB accessory detection from a missing Apps tunnel. Verify the F34 NBT Apps handshake. |
+| [#834](https://github.com/BimmerGestalt/AAIdrive/issues/834) ID4 - Google Pixel 7 Android 15 - USB device not supported | ConnectionWizardTest accepts a visible car accessory even without a USB state broadcast. Pixel 7 USB negotiation on Android 15 still needs hardware. |
+| [#816](https://github.com/BimmerGestalt/AAIdrive/issues/816) Id6 Samsung s23 ultra connection issues | Wizard no longer labels an unconfirmed USB mode as charging. ConnectionWizardTest checks accessory precedence. Verify S23 USB and Bluetooth separately. |
+| [#797](https://github.com/BimmerGestalt/AAIdrive/issues/797) Unable to select a different song from a Spotify playlist that is playing | `selectionUsesExactOccurrenceAndNotShuffledIndex` covers duplicate rows. Check Smart Shuffle when Spotify does not report shuffle. |
+| [#796](https://github.com/BimmerGestalt/AAIdrive/issues/796) how to debug bluetooth problem for mybmw connect to car's app function | ConnectionWizardTest checks the My BMW Nearby devices prompt and clearing on tunnel connection. Verify the Apps checkbox on the affected Android build. |
+| [#793](https://github.com/BimmerGestalt/AAIdrive/issues/793) Galaxy S22 ultra causes my NBT unit to reboot. | ConnectionWizardTest checks the same-brand companion conflict warning after a stalled connection. This cannot prevent an immediate NBT reboot; single-app failures remain unexplained. |
+| [#772](https://github.com/BimmerGestalt/AAIdrive/issues/772) Notificaciones de Whasapp no aparecen en mi ID5 | MessagingStyle falls back to the conversation title and keeps the preview when messages are empty. `testMessagingConversationWithoutStandardTitle` covers a synthetic WhatsApp post and summary filtering. Verify Android access, channel visibility and delivery on ID5. |
+| [#749](https://github.com/BimmerGestalt/AAIdrive/issues/749) Spotify GetPlaylistUri only works properly up to 50 user playlists | `playlistOnThirdPageWithoutNextLinks` looks up playlist 150 by raw offsets. `stalledPlaylistLookupIsNotAConfirmedMiss` distinguishes failure from permission to create. Verify with a large account. |
+| [#729](https://github.com/BimmerGestalt/AAIdrive/issues/729) AddressSearcher is blocking | Waze text searches use the existing cancellable searchAsync path. NavigationParserTest covers callbacks, cancellation and legacy timeouts. Calendar still waits synchronously on its worker. |
+| [#728](https://github.com/BimmerGestalt/AAIdrive/issues/728) ID4 HUD Shows artist instead of track | `testId4TitleFirst` checks ID4 multimedia line one and cluster title with artist fallback. Confirm actual HUD mapping and playlist availability on ID4. |
+| [#700](https://github.com/BimmerGestalt/AAIdrive/issues/700) Spotify search not working | `retrySearchOnceThenMemoizeOnlyForSameClient` covers one I/O retry. Search now follows caller cancellation. Check account-specific failures live. |
+| [#695](https://github.com/BimmerGestalt/AAIdrive/issues/695) Shuffle Current Play list and skipping | `selectionUsesExactOccurrenceAndNotShuffledIndex` checks direct track playback. Confirm context after skipping on device. |
+| [#658](https://github.com/BimmerGestalt/AAIdrive/issues/658) Add Spotify pause functionality? | `manualPauseAndResumeDoNotTransferPlayback` exercises Spotify Actions without changing output device. Check knob access and navigation audio in car. |
+| [#626](https://github.com/BimmerGestalt/AAIdrive/issues/626) Notifications show only once per app per session | A failed ranking lookup no longer reuses another post’s suppression flags. `testMissingRankingDoesNotReusePreviousApp` and `testRepostBeforeRemovalBroadcastIsHandled` cover lookup and key reuse. Retest a second popup after dismissal on the affected phone. |
+| [#619](https://github.com/BimmerGestalt/AAIdrive/issues/619) AAIdrive disconnect after a while | ConnectionRecoveryTest covers a bounded extension after a stable session; ConnectionStatusModelTest checks lost-link cancellation. Verify real long-session dropouts. |
+| [#588](https://github.com/BimmerGestalt/AAIdrive/issues/588) AAIDRIVE_LIKED_SONGS gets messed up | `likedSongsDriftDoesNotPublishWrongIndicesOrOverwritePlaylist`, `truncatedLikedSongsCannotBecomeReplacementSource` and `failedLikedSongsReplacementKeepsPriorState` cover reordered duplicates, incomplete reads and failed writes. Name-only matches are read-only. Remote multi-request updates remain non-atomic; no automatic drift repair. |
+| [#584](https://github.com/BimmerGestalt/AAIdrive/issues/584) Spotify doesn't show any content without internet connection | `partialOfflineQueueCanRecoverOnSameContext` and `emptyRecommendationsStillOfferLibraryAfterOneRetry` cover retry and root navigation. Offline content still requires App Remote support. |
+| [#577](https://github.com/BimmerGestalt/AAIdrive/issues/577) Mapbox ETA and Remaining Distance Information | RouteProgressTest checks remaining distance using provider step lengths, time interpolation and date-line crossings. Verify the existing arrival clock and distance display on hardware; no live ETA accuracy measurement. |
+| [#539](https://github.com/BimmerGestalt/AAIdrive/issues/539) Custom Map navigation should include Next Turn information | RouteProgressTest checks next-turn transitions and suppresses ambiguous overlapping legs or incomplete steps. Mapbox only; verify on the display. No Google turn overlay or rerouting. |
+| [#536](https://github.com/BimmerGestalt/AAIdrive/issues/536) Widescreen map (and screen mirroring) crashes the headunit on EntryEvo_ID5 | MapConnectionGuardTest checks narrower map dimensions, late EntryEvo_ID5 discovery and preserved preferences. Verify parked hardware; no guarantee against freezes and no separate mirroring changes. |
+| [#510](https://github.com/BimmerGestalt/AAIdrive/issues/510) App Only works when Phone is connected before engine start | ConnectionRecoveryTest gives an attached USB car one extended discovery window without Bluetooth. Verify both ignition orders with ID4. |
+| [#469](https://github.com/BimmerGestalt/AAIdrive/issues/469) Assistant not working | The notification now has a tap target even without full-screen access. While parked, allow notifications, test the assistant in Assistants first, then select it in iDrive and tap the notification. Verify Alexa and Google with the phone locked and unlocked. |
+| [#464](https://github.com/BimmerGestalt/AAIdrive/issues/464) Spotify Artist Radio - skipToIndex not working | `radioSelectionUsesTrackUri` avoids unstable radio indices. Verify station continuity on Spotify. |
+| [#460](https://github.com/BimmerGestalt/AAIdrive/issues/460) Spotify: screen usage optimization in 'now playing' view - consideration of splitscreen status | `testLongQueueTitle` verifies the complete title reaches the list instead of being cut at 22 characters. Actual wrapping and split-screen width still depend on the head unit. |
+| [#434](https://github.com/BimmerGestalt/AAIdrive/issues/434) Spotify Web API memoization | `retrySearchOnceThenMemoizeOnlyForSameClient` covers a single successful search cached for 15 seconds per client. Measure live request volume; mutable saved tracks and playlists deliberately not cached. |
+| [#417](https://github.com/BimmerGestalt/AAIdrive/issues/417) biblioteca (listas, artistas, canciones) de spotify vacia. | `emptyRecommendationsStillOfferLibraryAfterOneRetry` keeps Library and Browse reachable. Verify scopes and real child listings on phone. |
+| [#377](https://github.com/BimmerGestalt/AAIdrive/issues/377) Always needs more translations | Added English and Dutch assistant and export messages. XML checks found matching nonempty keys in both locales for other2.xml, diagnostics.xml and drive.xml. Other locales remain. |
+| [#338](https://github.com/BimmerGestalt/AAIdrive/issues/338) Adding an "Export Log" option \ button | Support > Review diagnostics > Save file writes the reviewed redacted snapshot, not raw logs. SupportDiagnosticsTest covers exact bytes and failed writes. Verify cancellation and rotation in the Android document picker. |
+| [#331](https://github.com/BimmerGestalt/AAIdrive/issues/331) Parse Android 11's Notification Smart Replies | API 29+ ranking updates supply assistant replies separately from app choices for eligible free-form actions. `testRankingSmartReplies` covers merging, opt-out and withdrawal. Verify live assistant delivery on Android 11. |
+| [#320](https://github.com/BimmerGestalt/AAIdrive/issues/320) Feature idea: Companion app for BT support of older vehicles | ConnectionRecoveryTest covers an existing configured gateway after disconnection, not a new Bluetooth companion. Verify a two-phone setup. |
+| [#282](https://github.com/BimmerGestalt/AAIdrive/issues/282) Navigation integration | Waze 4.100.1.0 received the AAIdrive coordinate intent on Android 15. Onboarding blocked route calculation. NavigationParserTest covers Waze HTTPS /ul shares, not opaque links or screen projection. |
+| [#253](https://github.com/BimmerGestalt/AAIdrive/issues/253) Integrating BMW's Online Search/Google Search possible? | MapboxPlaceSearchTest checks nearest-first ordering for POI-only responses with a location, preserving mixed relevance. Confirm provider POI availability; no category browser, hours, reviews or calling. |
+| [#216](https://github.com/BimmerGestalt/AAIdrive/issues/216) Flitsmeister integration | On an Android 15 ARM64 emulator, Flitsmeister 10.38 accepted a coordinate handoff from the navigation page and displayed a 4 km route. Live turn notifications, alerts and later versions remain unverified. |
+| [#191](https://github.com/BimmerGestalt/AAIdrive/issues/191) Adding Spotify/other Apps Branding title | `testPlaybackRedraw` verifies app icon and label are passed to the legacy 200 by 50 image renderer. Check actual rasterization and clipping on both layouts. |
+| [#134](https://github.com/BimmerGestalt/AAIdrive/issues/134) Readme could use a little revamp | Parked setup: connect through the Connection Wizard, open Assistants and tap an app to test it. Use its settings button for provider options. The steering-wheel shortcut uses the phone default separately. README unchanged. |
+| [#119](https://github.com/BimmerGestalt/AAIdrive/issues/119) Add a UI to choose apps to trigger notification alerts | English/Dutch app picker persists muted packages for new alerts without hiding list entries. `testAppAlertSelection` covers mute, reload and unmute. Check picker visibility and interaction on a phone. |
+| [#92](https://github.com/BimmerGestalt/AAIdrive/issues/92) Can the Connection Wizard detect IDrive7 somehow? | ConnectionWizardTest checks explicit BMW ID7, other brands and stale data. Missing Bluetooth Apps prompts a conditional check only. No verified pre-connection generation signal. |
+| [#57](https://github.com/BimmerGestalt/AAIdrive/issues/57) Yanosik in the app | Added `pl.neptis.yanosik.mobi.android` from the [provider’s Play link](https://yanosik.pl/) for Android navigation-category notifications only. `testNavigationFilteringAndExtras` and `testNavigationLiveList` cover filtering and silent pinned guidance. Verify actual Yanosik payloads; no provider feed or reporting API. |
+| [#21](https://github.com/BimmerGestalt/AAIdrive/issues/21) Refactor car event tests to be cleaner | Added RhmiInteractions for focus, navigation, leaving and row or bookmark selection. Migrated NotificationAppTest.testBookmarkNotificationMenu through remoting callbacks. Remaining tests can migrate incrementally. |
+| [#8](https://github.com/BimmerGestalt/AAIdrive/issues/8) Notification states get stacked up | Consume the entry shortcut once and redraw repeated same-item focus requests. `testFastReturnDoesNotReopenReadout`, `testAlreadyVisibleDetailsRefreshWithoutRefocus` and `testClearDoesNotPushAnotherListOnRemoval` cover simulated transitions. Check Back after repeated Clear/custom actions on iDrive. |
 
-## Open feature or design work (15)
+## Blocked by an external dependency or missing evidence (6)
 
-| Upstream | Scope and remaining verification |
+| Upstream | Change, evidence and remaining work |
 | --- | --- |
-| [#885](https://github.com/BimmerGestalt/AAIdrive/issues/885) Jellyfin features | Explore Jellyfin browse/search support. |
-| [#658](https://github.com/BimmerGestalt/AAIdrive/issues/658) Add Spotify pause functionality? | Verify pause controls for each Spotify playback context. |
-| [#460](https://github.com/BimmerGestalt/AAIdrive/issues/460) Spotify: screen usage optimization in 'now playing' view - consideration of splitscreen status | Adapt artwork placement to active split-screen dimensions. |
-| [#434](https://github.com/BimmerGestalt/AAIdrive/issues/434) Spotify Web API memoization | Define invalidation for cached search and playlist responses. |
-| [#373](https://github.com/BimmerGestalt/AAIdrive/issues/373) Easily recall previous search results | Consider session-only search history. |
-| [#362](https://github.com/BimmerGestalt/AAIdrive/issues/362) Spotify shortcut for search current artist | Add an explicit search by current artist action. |
-| [#331](https://github.com/BimmerGestalt/AAIdrive/issues/331) Parse Android 11's Notification Smart Replies | Distinguish assistant-generated replies from app-provided choices. |
-| [#320](https://github.com/BimmerGestalt/AAIdrive/issues/320) Feature idea: Companion app for BT support of older vehicles | Needs a companion device and transport design. |
-| [#287](https://github.com/BimmerGestalt/AAIdrive/issues/287) Audiobook artwork fit issue | Test square and portrait artwork fitting. |
-| [#253](https://github.com/BimmerGestalt/AAIdrive/issues/253) Integrating BMW's Online Search/Google Search possible? | Assess compatible search providers and licensing. |
-| [#191](https://github.com/BimmerGestalt/AAIdrive/issues/191) Adding Spotify/other Apps Branding title | Explore optional media-source branding. |
-| [#119](https://github.com/BimmerGestalt/AAIdrive/issues/119) Add a UI to choose apps to trigger notification alerts | Provide per-app alert selection. |
-| [#75](https://github.com/BimmerGestalt/AAIdrive/issues/75) Better marketing visibility | Publishing and community outreach, not an app bug. |
-| [#57](https://github.com/BimmerGestalt/AAIdrive/issues/57) Yanosik in the app | Validate provider and navigation notification format. |
-| [#13](https://github.com/BimmerGestalt/AAIdrive/issues/13) Implement a better UI for Buffering songs | Distinguish buffering from pause in playback UI. |
+| [#892](https://github.com/BimmerGestalt/AAIdrive/issues/892) Any way to connect without "My Mini" | No replacement for the companion tunnel or its authorization. Confirm a supported MINI companion for the vehicle. |
+| [#870](https://github.com/BimmerGestalt/AAIdrive/issues/870) Car information - display DPF information (active/requested regeneration) | No verified regeneration property in the available CDS mappings. Need documented property and values for requested, active and inactive states on a diesel; temperature alone cannot establish them. |
+| [#595](https://github.com/BimmerGestalt/AAIdrive/issues/595) Wireless USB Connection? | Gateway recovery does not implement wireless USB. Verify adapter support for the car accessory protocol. |
+| [#452](https://github.com/BimmerGestalt/AAIdrive/issues/452) Sound Quality - HD Audio | Music controls do not negotiate A2DP codecs. Compare the active Android codec and output levels on the reported hardware. |
+| [#388](https://github.com/BimmerGestalt/AAIdrive/issues/388) Improve Spotify Free behavior | Controller already reports SDK skip restrictions. Need a Free account to distinguish restricted playback from repeated queue pages; no entitlement assumptions. |
+| [#69](https://github.com/BimmerGestalt/AAIdrive/issues/69) Integrate with HeadUnit Reloaded | No supported HeadUnit Reloaded projection interface verified. Requires an authorized receiver and parked hardware validation; speed locks unchanged. |
+
+## Open (3)
+
+| Upstream | Change, evidence and remaining work |
+| --- | --- |
+| [#939](https://github.com/BimmerGestalt/AAIdrive/issues/939) Doesn't connect to the car until you open the app | Recovery tests cover starts delivered by Android, not a missing wake event. Check locked-phone launch on affected OEMs. |
+| [#287](https://github.com/BimmerGestalt/AAIdrive/issues/287) Audiobook artwork fit issue | Existing artwork scaling preserves the whole image. Compare the source cover with ID6 before choosing a crop that may remove book text. |
+| [#75](https://github.com/BimmerGestalt/AAIdrive/issues/75) Better marketing visibility | AAIdrive adds phone features to compatible iDrive Connected Apps, not Android Auto screen projection. Check Connected Apps availability before setup. No publishing or marketing activity. |

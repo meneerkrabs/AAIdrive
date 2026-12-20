@@ -39,6 +39,17 @@ class FullImageView(val state: RHMIState, val title: String, val config: FullIma
 	val inputList = state.componentsList.filterIsInstance<RHMIComponent.List>().first()
 	val focusEvent = state.app.events.values.filterIsInstance<RHMIEvent.FocusEvent>().first()
 
+	private var active = false
+
+	@Synchronized fun refreshWindow() {
+		if (!active) return
+		val width = config.rhmiDimensions.visibleWidth
+		val height = config.rhmiDimensions.visibleHeight
+		imageComponent.setProperty(RHMIProperty.PropertyId.WIDTH.id, width)
+		imageComponent.setProperty(RHMIProperty.PropertyId.HEIGHT.id, height)
+		frameUpdater.showWindow(width, height, imageModel)
+	}
+
 	fun initWidgets() {
 		// set up the components on the map
 		state.getTextModel()?.asRaDataModel()?.value = title
@@ -49,11 +60,10 @@ class FullImageView(val state: RHMIState, val title: String, val config: FullIma
 		}
 
 		state.focusCallback = FocusCallback { focused ->
+			synchronized(this) { active = focused }
 			if (focused) {
 				Log.i(TAG, "Showing map on full screen")
-				imageComponent.setProperty(RHMIProperty.PropertyId.WIDTH.id, config.rhmiDimensions.visibleWidth)
-				imageComponent.setProperty(RHMIProperty.PropertyId.HEIGHT.id, config.rhmiDimensions.visibleHeight)
-				frameUpdater.showWindow(config.rhmiDimensions.visibleWidth, config.rhmiDimensions.visibleHeight, imageModel)
+				refreshWindow()
 				focusEvent.triggerEvent(mapOf(0 to inputList.id, 41 to 3))
 			} else {
 				Log.i(TAG, "Hiding map on full screen")

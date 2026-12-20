@@ -38,7 +38,16 @@ class MenuView(val state: RHMIState, val interaction: MapInteractionController, 
 
 	val labelSettings: RHMIComponent.Label
 	val menuSettings = state.componentsList.filterIsInstance<RHMIComponent.List>()[3]
-	val settingsView: SettingsToggleList = SettingsToggleList(menuSettings, mapAppMode.appSettings, mapAppMode.settings, 149)
+	var settingsView = SettingsToggleList(menuSettings, mapAppMode.appSettings, mapAppMode.settings, 149)
+		private set
+
+	fun refreshSettings() {
+		val settings = mapAppMode.settings
+		if (settings == settingsView.settings) return
+		settingsView = SettingsToggleList(menuSettings, mapAppMode.appSettings, settings, 149)
+		settingsView.initWidgets()
+		settingsView.redraw()
+	}
 
 	init {
 		val destinationsListIndex = state.componentsList.indexOf(menuDestinations)

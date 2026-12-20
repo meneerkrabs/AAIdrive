@@ -5,6 +5,9 @@ import android.location.Geocoder
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
+import org.mockito.Mockito.mockConstruction
+import me.hufman.androidautoidrive.drive.NavigationInput
+import me.hufman.androidautoidrive.drive.PhoneRoute
 import org.mockito.kotlin.*
 import java.io.IOException
 
@@ -94,6 +97,39 @@ class NavigationParserTest {
 				"https://maps.google.com/maps/search/91,1", "https://maps.google.com/?q=1,-181")) {
 			assertNull(url, parser.parseUrl(url))
 		}
+	}
+
+	@Test
+	fun sharedWazeCoordinatesSkipGeocoding() = runBlocking {
+		mockConstruction(Address::class.java).use {
+			val share = NavigationInput.extract("Destination\n${PhoneRoute.waze("52.09, -5.12")}")
+			for (url in listOf(share, "https://www.waze.com/ul?ll=52.09,-5.12&q=Label")) {
+				val result = requireNotNull(parser.parseUrl(url))
+				verify(result).latitude = 52.09
+				verify(result).longitude = -5.12
+			}
+			verifyNoInteractions(parser.addressSearcher, redirector)
+		}
+	}
+
+	@Test
+	fun wazeQueryIsDecodedOnceAndUsesAsyncSearch() = runBlocking {
+		val query = "R&D + CS %20"
+		whenever(parser.addressSearcher.searchAsync(query)) doReturn address
+		assertSame(address, parser.parseUrl(PhoneRoute.waze(query)))
+		verify(parser.addressSearcher).searchAsync(query)
+		Unit
+	}
+
+	@Test
+	fun ambiguousAndInvalidWazeLinksDoNotFallBackToSearch() = runBlocking {
+		for (url in listOf("https://waze.com.invalid/ul?q=Main", "https://waze.com@invalid.com/ul?q=Main",
+				"https://waze.com/ul?ll=91,2&q=Main", "https://waze.com/ul?ll=0,0",
+				"https://waze.com/ul?ll=1,2&ll=3,4", "https://waze.com/ul?q=First&q=Second",
+				"https://waze.com/ul?ll=1,2foo", "https://waze.com/ul?favorite=home")) {
+			assertNull(url, parser.parseUrl(url))
+		}
+		verifyNoInteractions(parser.addressSearcher, redirector)
 	}
 
 	@Test

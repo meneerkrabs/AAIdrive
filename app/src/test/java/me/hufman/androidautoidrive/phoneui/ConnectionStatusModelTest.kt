@@ -39,6 +39,33 @@ class ConnectionStatusModelTest {
 		on {resources} doReturn resources
 	}
 
+	@Test fun droppedTunnelRearmsHintWhileAccessoryStaysConnected() = testCoroutineRule.runBlockingTest {
+		val connection = mock<CarConnectionDebugging> {
+			on { isUsbConnected } doReturn true
+			on { isUsbAccessoryConnected } doReturn true
+			on { isBCLConnected } doReturn true
+			on { isConnectedSecurityConnected } doReturn true
+		}
+		val model = ConnectionStatusModel(connection, mock()).apply { update() }
+		delay(10500)
+		whenever(connection.isBCLConnected).thenReturn(false)
+		model.update()
+		delay(10500)
+		model.update()
+		context.run(model.carConnectionHint.value!!)
+		verify(context).getString(R.string.connection_usb_waiting)
+	}
+
+	@Test fun lostLinkCancelsDelayedHint() = testCoroutineRule.runBlockingTest {
+		val connection = mock<CarConnectionDebugging> { on { isSPPAvailable } doReturn true }
+		val model = ConnectionStatusModel(connection, mock()).apply { update() }
+		whenever(connection.isSPPAvailable).thenReturn(false)
+		model.update()
+		delay(10500)
+		assertEquals("", context.run(model.hintBclDisconnected.value!!))
+		verify(context, never()).getString(R.string.txt_setup_enable_bclspp_usb)
+	}
+
 	@Test
 	fun testDisconnected() {
 		val connection = mock<CarConnectionDebugging>()

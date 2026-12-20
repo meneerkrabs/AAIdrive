@@ -77,8 +77,9 @@ class BrowseView(val states: List<RHMIState>, val musicController: MusicControll
 	 */
 	private fun show(stateId: Int) {
 		// track the last app we played and reset if it changed
-		if (lastApp != null && lastApp != musicController.currentAppInfo) {
-			stack.clear()
+		if (lastApp != musicController.currentAppInfo) {
+			lastSearch = null
+			if (lastApp != null) stack.clear()
 		}
 		lastApp = musicController.currentAppInfo
 
@@ -158,7 +159,17 @@ class BrowseView(val states: List<RHMIState>, val musicController: MusicControll
 		return browsePage
 	}
 
+	private var lastSearch: Deferred<List<MusicMetadata>?>? = null
+
+	@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+	fun previousResults(): Deferred<List<MusicMetadata>?>? {
+		val results = lastSearch ?: return null
+		if (lastApp == null || lastApp != musicController.currentAppInfo) return null
+		return results.takeIf { it.isCompleted && !it.isCancelled && !it.getCompleted().isNullOrEmpty() }
+	}
+
 	fun pushSearchResultPage(deferredSearchResults: Deferred<List<MusicMetadata>?>): BrowsePageView {
+		lastSearch = deferredSearchResults
 		val state = getNextState()
 		val index = stack.indexOfLast { it.pageView != null } + 1 // what the next new index will be
 
@@ -281,6 +292,13 @@ class BrowsePageController(private val browseView: BrowseView, private val music
 			}
 			hmiAction?.getTargetModel()?.asRaIntModel()?.value = playbackView.state.id
 		}
+	}
+
+	fun hasPreviousResults() = browseView.previousResults() != null
+
+	fun recallResults(hmiAction: RHMIAction.HMIAction?) {
+		val results = browseView.previousResults() ?: throw me.hufman.androidautoidrive.carapp.RHMIActionAbort()
+		showSearchResults(results, hmiAction)
 	}
 
 	/** Show a search result page and then update the given HMIAction's target state */
