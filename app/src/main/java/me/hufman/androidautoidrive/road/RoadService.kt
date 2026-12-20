@@ -25,6 +25,7 @@ import me.hufman.androidautoidrive.utils.TimeUtils
 import java.util.Date
 import java.util.Locale
 import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 internal data class RoadUi(val running: Boolean = false, val message: String = "",
                            val frame: Bitmap? = null, val voiceError: Boolean = false,
@@ -84,7 +85,9 @@ class RoadService : Service(), LocationListener {
     private val places by lazy { RoadPlaces(this) }
     private var music: RoadMusic? = null
     private var trafficJob: Job? = null
-    private var choices = emptyList<RoadTrip>()
+    private var choices = emptyList<TrafficPlan>()
+    private var activePlan: TrafficPlan? = null
+    private var advisory = ""
     private var selection: Job? = null
     private val emptyTrip = RoadTrip(emptyList())
     private var speech: RoadSpeech? = null
@@ -317,8 +320,11 @@ class RoadService : Service(), LocationListener {
         }
         request = scope.launch {
             try {
-                val result = RoadRouter.routes(start.point, destination, getString(R.string.road_endpoint))
-                val current = withContext(Dispatchers.Default) { RoadTracker(result.first()) }
+                // Service scope owns the national feed so a late download can serve the ETA refresh.
+                val pending = scope.async { RoadTraffic.snapshot(start.point) }
+                val routes = RoadRouter.routes(start.point, destination, getString(R.string.road_endpoint))
+                val result = RoadTraffic.choose(routes, pending)
+                val current = withContext(Dispatchers.Default) { RoadTracker(result.first().trip) }
                 ensureActive()
                 if (owner !== this@RoadService) return@launch
                 request = null
@@ -330,7 +336,7 @@ class RoadService : Service(), LocationListener {
                     choices = result
                     update { copy(alternatives = result.mapIndexed(::describe)) }
                 }
-                activate(current, fix)
+                activate(current, fix, result.first())
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -345,13 +351,16 @@ class RoadService : Service(), LocationListener {
         }
     }
 
-    private fun describe(index: Int, trip: RoadTrip): String {
+    private fun describe(index: Int, plan: TrafficPlan): String {
         val name = if (index == 0) {
             if (dutch) "Voorkeursroute" else "Suggested route"
         } else if (dutch) "Alternatief $index" else "Alternative $index"
-        val distance = RoadPhrases.distance(trip.legs.sumOf { it.meters }, dutch)
-        val minutes = ceil(trip.legs.sumOf { it.seconds } / 60).toInt()
-        return "$name · ${getString(R.string.road_estimate, distance, minutes)}"
+        val distance = RoadPhrases.distance(plan.distance, dutch)
+        val seconds = plan.totalSeconds(System.currentTimeMillis())
+        val minutes = ceil(seconds / 60).toInt()
+        val delay = (seconds - plan.baseSeconds).roundToInt()
+        val suffix = if (delay > 0) " (+${ceil(delay / 60.0).toInt()} min)" else ""
+        return "$name · ${getString(R.string.road_estimate, distance, minutes)}$suffix"
     }
 
     private fun checkDeparture(fix: RoadFix) {
@@ -371,26 +380,27 @@ class RoadService : Service(), LocationListener {
     }
 
     private fun choose(index: Int) {
-        val trip = choices.getOrNull(index) ?: return
+        val plan = choices.getOrNull(index) ?: return
         selection?.cancel()
         if (index == session.choice) return
         selection = scope.launch {
-            val next = withContext(Dispatchers.Default) { RoadTracker(trip) }
+            val next = withContext(Dispatchers.Default) { RoadTracker(plan.trip) }
             val fix = latest ?: return@launch
-            if (owner !== this@RoadService || choices.getOrNull(index) !== trip) return@launch
+            if (owner !== this@RoadService || choices.getOrNull(index) !== plan) return@launch
             if (!session.select(index, choices.size, fix, now())) {
                 checkDeparture(fix)
                 return@launch
             }
             selection = null
             update { copy(choice = index) }
-            activate(next, fix)
+            activate(next, fix, plan)
         }
     }
 
-    private fun activate(current: RoadTracker, fix: RoadFix) {
+    private fun activate(current: RoadTracker, fix: RoadFix, plan: TrafficPlan) {
         closeMenu()
         stopTraffic()
+        activePlan = plan
         speech?.reset()
         tracker = current
         process(current, fix)
@@ -437,12 +447,17 @@ class RoadService : Service(), LocationListener {
         }
         val text = if (progress.arrived) getString(R.string.road_arrived)
             else RoadPhrases.instruction(trip.legs[progress.leg], dutch)
-        val eta = DateFormat.getTimeFormat(this).format(Date(System.currentTimeMillis() + (progress.seconds * 1000).toLong()))
-        val left = getString(R.string.road_estimate, RoadPhrases.distance(progress.remainingMeters, dutch), ceil(progress.seconds / 60).toInt())
+        val wall = System.currentTimeMillis()
+        val seconds = activePlan?.takeIf { it.trip === trip }?.secondsLeft(progress.remainingMeters, progress.seconds, wall)
+            ?: progress.seconds
+        val delay = (seconds - progress.seconds).roundToInt()
+        val traffic = if (delay > 0) getString(R.string.road_delay_included, ceil(delay / 60.0).toInt()) else advisory
+        val eta = DateFormat.getTimeFormat(this).format(Date(wall + (seconds * 1000).toLong()))
+        val left = getString(R.string.road_estimate, RoadPhrases.distance(progress.remainingMeters, dutch), ceil(seconds / 60).toInt())
         val distance = RoadPhrases.distance(progress.nextMeters, dutch)
         val value = RoadView(trip, fix, progress, text, distance, eta, left, night(fix), 15.0, alert = alert)
         view = value
-        update { copy(message = alert.ifBlank { if (progress.arrived) text else getString(R.string.road_status, distance, text) }) }
+        update { copy(traffic = traffic, message = alert.ifBlank { if (progress.arrived) text else getString(R.string.road_status, distance, text) }) }
         speech?.update(value)
         redraw()
     }
@@ -462,6 +477,8 @@ class RoadService : Service(), LocationListener {
         trafficJob?.cancel()
         trafficJob = null
         nextTraffic = 0L
+        activePlan = null
+        advisory = ""
         if (!state.value?.traffic.isNullOrEmpty()) update { copy(traffic = "") }
     }
 
@@ -471,16 +488,20 @@ class RoadService : Service(), LocationListener {
         if (now() < nextTraffic || trafficJob?.isActive == true) return
         nextTraffic = now() + 120_000L
         trafficJob = scope.launch {
-            val line = try {
-                withContext(Dispatchers.IO) { RoadTraffic.summary(current.trip, progress, dutch) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) { "" }
-            ensureActive()
-            if (owner === this@RoadService && tracker === current) {
-                update { copy(traffic = line) }
-                redraw()
+            val snapshot = RoadTraffic.snapshot(point)
+            val previous = activePlan
+            val (plan, line) = withContext(Dispatchers.Default) {
+                val wall = System.currentTimeMillis()
+                val match = if (previous != null && previous.published == snapshot?.published) previous
+                    else snapshot?.plan(current.trip, wall)
+                match to snapshot?.summary(current.trip, progress, dutch, wall).orEmpty()
             }
+            ensureActive()
+            if (owner !== this@RoadService || tracker !== current) return@launch
+            activePlan = plan
+            advisory = line
+            // Update in place. A refresh never replaces the driver's selected route.
+            view?.takeIf { it.trip === current.trip }?.let { show(it.trip, it.fix, it.progress) }
         }
     }
 

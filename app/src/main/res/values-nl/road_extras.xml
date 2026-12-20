@@ -21,5 +21,6 @@
     <string name="road_pause">Pauze</string>
     <string name="road_spotify">Spotify · %1$s</string>
     <string name="road_car_help">Open Livekaart in iDrive. Draai om te zoomen, druk voor het menu. Geen schermdeling.</string>
-    <string name="road_traffic_help">NDW-meldingen in de buurt zijn alleen ter informatie in Nederland. Verkeer wijzigt de route of de verwachte aankomsttijd niet automatisch.</string>
+    <string name="road_traffic_help">In Nederland telt AAIdrive actuele NDW-vertragingen op je route mee bij vertrek, herberekening en aankomsttijd. +min is al inbegrepen. Andere meldingen zijn alleen ter informatie. Geen actuele gegevens? Dan gebruikt AAIdrive de gewone reistijd.</string>
+    <string name="road_delay_included">Verkeer: +%1$d min inbegrepen</string>
 </resources>

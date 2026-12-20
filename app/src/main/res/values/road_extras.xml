@@ -21,5 +21,6 @@
     <string name="road_pause">Pause</string>
     <string name="road_spotify">Spotify · %1$s</string>
     <string name="road_car_help">Open Live map in iDrive. Turn to zoom, press for the menu. No screen sharing.</string>
-    <string name="road_traffic_help">Nearby NDW reports in the Netherlands are advisory only. Traffic does not change the route or estimated arrival time automatically.</string>
+    <string name="road_traffic_help">In the Netherlands, current NDW delays on your route count towards route choice at departure, rerouting and arrival time. +min is already included. Other reports are advisory. Without fresh data the normal travel time applies.</string>
+    <string name="road_delay_included">Traffic: +%1$d min included</string>
 </resources>

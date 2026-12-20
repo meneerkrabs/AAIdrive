@@ -21,24 +21,31 @@ internal object RoadTraffic {
 	private var attempted: Long? = null
 	private var cached: Snapshot? = null
 
-	suspend fun summary(trip: RoadTrip, progress: RoadProgress, dutch: Boolean): String {
-		if (!eligible(trip, progress)) return ""
+	suspend fun snapshot(point: RoutePoint): Snapshot? {
+		if (!inNetherlands(point)) return null
 		return withContext(Dispatchers.IO) {
-			val snapshot = gate.withLock {
+			gate.withLock {
 				val now = System.nanoTime()
 				val last = attempted
 				if (last == null || now - last >= 120_000_000_000L) {
 					attempted = now
-					cached = null
 					try {
-						cached = withTimeoutOrNull(25000) { download() }
+						withTimeoutOrNull(25000) { download() }?.let { cached = it }
 					} catch (_: Exception) {
-						ensureActive()
+						ensureActive() // A previous publication remains usable only while fresh.
 					}
 				}
 				cached
 			}
-			snapshot?.summary(trip, progress, dutch, System.currentTimeMillis()).orEmpty()
+		}
+	}
+
+	// The feed runs alongside OSRM. A slow feed may improve the ETA later, never block guidance.
+	suspend fun choose(trips: List<RoadTrip>, pending: Deferred<Snapshot?>, waitMs: Long = 2500,
+	                   clock: () -> Long = System::currentTimeMillis): List<TrafficPlan> {
+		val data = withTimeoutOrNull(waitMs) { pending.await() }
+		return withContext(Dispatchers.Default) {
+			data?.plans(trips, clock()) ?: trips.map { TrafficPlan(it, null, emptyList()) }
 		}
 	}
 
@@ -98,6 +105,16 @@ internal object RoadTraffic {
 
 	// Cache only public data. A new route or position always gets a fresh spatial match.
 	internal class Snapshot {
+		internal val lines = ArrayList<TrafficLine>()
+
+		fun plan(trip: RoadTrip, now: Long): TrafficPlan {
+			val stamp = published
+			val delays = if (stamp != null && stamp in now - 600000L..now + 60000L)
+				TrafficMatch.delays(trip, lines.filter { it.start <= stamp + 600000L && now < it.end }) else emptyList()
+			return TrafficPlan(trip, stamp, delays)
+		}
+
+		fun plans(trips: List<RoadTrip>, now: Long) = TrafficPlan.rank(trips.map { plan(it, now) }, now)
 		internal var published: Long? = null
 		private val cells = HashMap<Int, MutableList<Pair<RoutePoint, Report>>>()
 		private var count = 0

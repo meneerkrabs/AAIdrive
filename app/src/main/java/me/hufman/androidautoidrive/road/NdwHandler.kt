@@ -76,6 +76,9 @@ internal class NdwHandler : DefaultHandler() {
 		var latitude: Double? = null
 		var longitude: Double? = null
 		private val points = ArrayList<RoutePoint>()
+		private val line = ArrayList<RoutePoint>()
+		private var directed = true
+		private var lineCount = 0
 		private val fields = HashMap<String, String>()
 
 		fun field(name: String, value: String) {
@@ -94,7 +97,9 @@ internal class NdwHandler : DefaultHandler() {
 				"latitude" -> if (parent == "pointCoordinates") latitude = value.toDoubleOrNull()
 				"longitude" -> if (parent == "pointCoordinates") longitude = value.toDoubleOrNull()
 				"pointCoordinates" -> add(latitude, longitude)
+				"alertCAffectedDirection" -> if (value != "aligned") directed = false
 				"posList" -> {
+					if (parent != "gmlLineString" || ++lineCount > 1) directed = false
 					val coordinates = value.split(spaces, limit = 16385)
 					if (coordinates.size !in 4..16384 || coordinates.size % 2 != 0) { invalid = true; return }
 					// Do not connect separate posLists or individual point locations.
@@ -103,6 +108,7 @@ internal class NdwHandler : DefaultHandler() {
 						add(coordinates[i].toDoubleOrNull(), coordinates[i + 1].toDoubleOrNull())
 						if (invalid) return
 						val current = points.last()
+						if (directed) line.add(current)
 						previous?.let { sample(it, current) }
 						previous = current
 					}
@@ -130,7 +136,8 @@ internal class NdwHandler : DefaultHandler() {
 			var end = fields["overallEndTime"]?.let { time(it) ?: return } ?: Long.MAX_VALUE
 			if (periods == 1) {
 				start = maxOf(start, time(fields["startOfPeriod"] ?: return) ?: return)
-				end = minOf(end, time(fields["endOfPeriod"] ?: return) ?: return)
+				// Live queues often have a start but no predicted end. Publication freshness still applies.
+				fields["endOfPeriod"]?.let { end = minOf(end, time(it) ?: return) }
 			}
 			if (start >= end) return
 			val risk = when (fields["probabilityOfOccurrence"]) {
@@ -154,7 +161,12 @@ internal class NdwHandler : DefaultHandler() {
 				else -> return
 			}
 			if (risk && type != "AbnormalTraffic") return
-			val minutes = fields["delayTimeValue"]?.toDoubleOrNull()?.takeIf { it in 60.0..86400.0 }?.let { (it / 60).roundToInt() }
+			val delay = fields["delayTimeValue"]?.toDoubleOrNull()
+			// Use only unambiguous original GML polylines, never nearby point alerts or risks.
+			if (!risk && directed && lineCount == 1 && delay != null && delay in 1.0..10800.0) {
+				snapshot.lines.add(TrafficLine(id, line, delay.roundToInt(), start, end))
+			}
+			val minutes = delay?.takeIf { it in 60.0..86400.0 }?.let { (it / 60).roundToInt() }
 			val report = RoadTraffic.Report(start, end, risk, nl, en, minutes)
 			for (point in points) snapshot.add(point, report)
 		}
