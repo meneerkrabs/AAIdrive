@@ -1,0 +1,15 @@
+<resources>
+    <string name="update_auto">Check GitHub daily for AAIdrive+ updates</string>
+    <string name="update_check">Check now</string>
+    <string name="update_checking">Checking GitHub…</string>
+    <string name="update_latest">No newer stable release found.</string>
+    <string name="update_error">Could not check for a compatible, verified release. Try again later.</string>
+    <string name="update_available">AAIdrive+ %1$s is available (%2$s).</string>
+    <string name="update_install">Download and install</string>
+    <string name="update_permission">Allow installation in Android settings, then tap Download and install again.</string>
+    <string name="update_working">Downloading and verifying the update…</string>
+    <string name="update_vehicle">Disconnect from the vehicle before updating.</string>
+    <string name="update_cancelled">Update cancelled.</string>
+    <string name="update_failed">Download, verification or installation failed. Keep the current app installed and try again later.</string>
+    <string name="update_confirm">Confirm installation in Android.</string>
+</resources>

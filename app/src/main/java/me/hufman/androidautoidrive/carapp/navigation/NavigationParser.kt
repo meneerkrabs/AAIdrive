@@ -7,6 +7,7 @@ import android.os.Build
 import android.util.Log
 import com.google.openlocationcode.OpenLocationCode
 import kotlinx.coroutines.*
+import me.hufman.androidautoidrive.drive.ProviderLinks
 import me.hufman.androidautoidrive.maps.LatLong
 import java.io.IOException
 import java.net.*
@@ -85,8 +86,7 @@ class NavigationParser(val addressSearcher: AddressSearcher, val redirector: URL
 	companion object {
 		val TAG = "NavigationParser"
 		val NUM_MATCHER = Regex("^([0-9]+)\\s+(.*)")
-		val LATLNG_MATCHER = Regex("^([-0-9.]+\\s*,\\s*[-0-9.]+).*")
-		val LATLNG_LABEL_MATCHER = Regex("^q=([-0-9.]+\\s*,\\s*[-0-9.]+\\s*)(,[-0-9.]+)?\\s*(\\((.*)\\))?$")
+		val LATLNG_LABEL_MATCHER = Regex("""(-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?)\s*(?:\((.*)\))?""")
 		val PLUSCODE_SPLITTER = Regex("^([2-9CFGHJMPQRVWX+]+)([, ](.*))?")
 		val PLUSCODE_URL_MATCHER = Regex("^/+([2-9CFGHJMPQRVWX+]+([, ](.*))?)$")
 		val GOOGLE_OLC_MATCHER = Regex("^/maps/dir/+([2-9CFGHJMPQRVWX+]+([, ](.*))?)")
@@ -136,15 +136,29 @@ class NavigationParser(val addressSearcher: AddressSearcher, val redirector: URL
 		url ?: return null
 		if (url.startsWith("geo:")) return parseGeoUrl(url)
 		if (url.startsWith("google.navigation:")) return parseGoogleUri(url)
-		if (url.startsWith("http")) {
-			val uri = parseUri(url)
-			if (uri.host.equals("waze.com", true) || uri.host.equals("www.waze.com", true)) {
-				return parseWazeUrl(uri)
-			}
-			return parsePlusUrl(url) ?:
-				parseGoogleUrl(url)
+		val uri = parseUri(url)
+		val host = uri.host?.lowercase() ?: return null
+		if (uri.scheme !in listOf("https", "http") || uri.rawAuthority != uri.host) return null
+		return when {
+			host == "waze.com" || host == "www.waze.com" -> parseWazeUrl(uri)
+			host == "plus.codes" -> parsePlusUrl(uri)
+			host == "goo.gl" || host == "maps.app.goo.gl" || isGoogleMaps(uri) -> parseGoogleUrl(url)
+			uri.scheme == "https" -> ProviderLinks.destination(uri)?.let { latlongToAddress(it) }
+			else -> null
 		}
-		return null
+	}
+
+	private fun isGoogleMaps(uri: URI): Boolean {
+		val host = uri.host ?: return false
+		if (uri.rawAuthority != host || uri.scheme !in listOf("http", "https")) return false
+		return when (val name = host.lowercase()) {
+			"ditu.google.cn", "ditu.google.com", "local.google.com", "maps.google.cat", "www.google.cat" -> true
+			else -> Regex("""(?:www\.|maps\.)?google\.(?:com|[a-z]{2}|(?:co|com)\.[a-z]{2})""").matches(name)
+		}
+	}
+
+	private suspend fun searchText(value: String): Address? {
+		return addressSearcher.searchAsync(ProviderLinks.searchText(value) ?: return null)
 	}
 
 	// Public Waze deep links only. Don't infer destinations from opaque share IDs or favorites.
@@ -164,39 +178,27 @@ class NavigationParser(val addressSearcher: AddressSearcher, val redirector: URL
 			return latlongToAddress(point)
 		}
 		val query = params["q"]?.takeIf { it.isNotBlank() } ?: return null
-		return addressSearcher.searchAsync(query)
+		return searchText(query)
 	}
 
 	private suspend fun parseGeoUrl(url: String): Address? {
-		val uri = parseUri(url)
-		val data = uri.schemeSpecificPart.replace('+', ' ')
-		val query = if (data.contains('?')) { data.split('?', limit=2)[1] } else null
-
-		val authorityResult = LATLNG_MATCHER.matchEntire(data)
-		val queryResult = LATLNG_LABEL_MATCHER.matchEntire(query ?: "")
-
-		// find a text query
-		// geo:0,0?q=1600 Amphitheatre Parkway, Mountain+View, California
-		if (query?.startsWith("q=") == true && queryResult == null) {
-			val search = query.substring(2)
-			val result = addressSearcher.searchAsync(search)
-			if (result != null) {
-				Log.i(TAG, "Parsed $search to $result")
-				return result
-			}
-		}
-
-		// latlng in the geo url
-		val latlng = queryResult?.groupValues?.getOrNull(1) ?: authorityResult?.groupValues?.getOrNull(1)
-		val latlong = latlng?.let { parseCoordinates(it) } ?: return null
+		val uri = parseUri(url.replace(" ", "%20"))
+		if (uri.scheme != "geo" || uri.rawFragment != null) return null
+		val data = uri.rawSchemeSpecificPart
+		val base = URLDecoder.decode(data.substringBefore('?').substringBefore(';'), "UTF-8").trim()
+		if (!LATLNG_LABEL_MATCHER.matches(base)) return null
+		val origin = parseCoordinates(base) ?: return null
+		val params = ProviderLinks.parameters(if ('?' in data) data.substringAfter('?') else null) ?: return null
+		val query = params["q"]
+		val queryResult = query?.let { LATLNG_LABEL_MATCHER.matchEntire(it) }
+		if (query != null && queryResult == null) return searchText(query)
+		val latlong = if (queryResult == null) origin else parseCoordinates(queryResult.groupValues[1]) ?: return null
 		if (latlong.latitude == 0.0 && latlong.longitude == 0.0) return null
-		val label = queryResult?.groupValues?.getOrNull(4) ?: ""
+		val label = queryResult?.groupValues?.getOrNull(2) ?: ""
 		return latlongToAddress(latlong, label)
 	}
 
-	private suspend fun parsePlusUrl(url: String): Address? {
-		if (!url.contains("plus.codes")) return null
-		val uri = parseUri(url)
+	private suspend fun parsePlusUrl(uri: URI): Address? {
 		val matcher = PLUSCODE_URL_MATCHER.matchEntire(uri.path) ?: return null
 		return parsePlusCode(matcher.groupValues[1])
 	}
@@ -212,7 +214,7 @@ class NavigationParser(val addressSearcher: AddressSearcher, val redirector: URL
 		}
 		if (olc.isShort && reference.isNotBlank()) {
 			val referenceName = reference.replace('+', ' ').trim()
-			val result = addressSearcher.searchAsync(referenceName) ?: return null
+			val result = searchText(referenceName) ?: return null
 			olc = olc.recover(result.latitude, result.longitude)
 		} else if (olc.isShort) {
 			// can't resolve short code
@@ -236,7 +238,7 @@ class NavigationParser(val addressSearcher: AddressSearcher, val redirector: URL
 		val googleQ = GOOGLE_Q_MATCHER.matchEntire(data)
 		if (googleQ != null) {
 			val q = googleQ.groupValues[2]
-			val result = addressSearcher.searchAsync(q)
+			val result = searchText(q)
 			if (result != null) {
 				Log.i(TAG, "Parsed $q to $result")
 				return result
@@ -253,7 +255,7 @@ class NavigationParser(val addressSearcher: AddressSearcher, val redirector: URL
 			val target = awaitLookup<String?>(LOOKUP_TIMEOUT_MS) { it.complete(redirector.tryRedirect(url)) }
 			parseUri(target ?: return null)
 		} else { origUri }
-		if (uri.authority != null && !uri.authority.contains("google")) return null
+		if (!isGoogleMaps(uri)) return null
 
 		val path = uri.path?.replace('+', ' ') ?: ""
 		// https://www.google.com/maps/dir/Current+Location/47.5951518,-122.3316393
@@ -273,7 +275,7 @@ class NavigationParser(val addressSearcher: AddressSearcher, val redirector: URL
 		// https://www.google.com/maps/dir/Current+Location/1970+Naglee+Ave+San+Jose,+CA
 		val googlePath = GOOGLE_DIRPATH_MATCHER.matchEntire(path) ?:GOOGLE_PLACEPATH_MATCHER.matchEntire(path) ?: GOOGLE_SEARCHPATH_MATCHER.matchEntire(path)
 		if (googlePath != null) {
-			val result = addressSearcher.searchAsync(googlePath.groupValues[1])
+			val result = searchText(googlePath.groupValues[1])
 			if (result != null) {
 				Log.i(TAG, "Parsed ${googlePath.groupValues[1]} to $result")
 				return result
@@ -303,7 +305,7 @@ class NavigationParser(val addressSearcher: AddressSearcher, val redirector: URL
 		// https://www.google.com/maps/search/?api=1&query=pizza+seattle+wa
 		// https://www.google.com/maps/dir/?api=1&destination=pizza+seattle+wa
 		if (googleQuery != null) {
-			val result = addressSearcher.searchAsync(googleQuery.groupValues[3])
+			val result = searchText(googleQuery.groupValues[3])
 			if (result != null) {
 				Log.i(TAG, "Parsed ${googleQuery.groupValues[3]} to $result")
 				return result

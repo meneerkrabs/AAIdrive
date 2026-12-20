@@ -1,6 +1,12 @@
 package me.hufman.androidautoidrive.phoneui.fragments
 
+import android.app.Activity
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.widget.Button
+import androidx.activity.result.contract.ActivityResultContracts
 import me.hufman.androidautoidrive.drive.PhoneRoute
+import me.hufman.androidautoidrive.projection.MapProjectionService
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -30,6 +36,59 @@ import me.hufman.androidautoidrive.phoneui.viewmodels.MapResultViewModel
 import me.hufman.androidautoidrive.phoneui.viewmodels.viewModels
 
 class NavigationPageFragment: Fragment() {
+	private var shareSession: String? = null
+	private val shareMap = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+		val owner = shareSession
+		shareSession = null
+		val consent = result.data
+		if (Build.VERSION.SDK_INT >= 34 && result.resultCode == Activity.RESULT_OK && consent != null) {
+			try {
+				if (owner == null || owner != me.hufman.androidautoidrive.projection.MapFrames.owner) {
+					Toast.makeText(requireContext(), R.string.live_map_connect, Toast.LENGTH_LONG).show()
+				} else MapProjectionService.start(requireContext(), consent, owner)
+			} catch (_: RuntimeException) {
+				Toast.makeText(requireContext(), R.string.live_map_failed, Toast.LENGTH_LONG).show()
+			}
+		}
+	}
+
+	private fun bindLiveMap(root: View) {
+		if (Build.VERSION.SDK_INT < 34) return
+		val manager = requireContext().getSystemService(MediaProjectionManager::class.java) ?: return
+		root.findViewById<View>(R.id.liveMapPanel).visibility = View.VISIBLE
+		val button = root.findViewById<Button>(R.id.liveMap)
+		MapProjectionService.active.observe(viewLifecycleOwner) { sharing ->
+			button.setText(if (sharing) R.string.live_map_stop else R.string.live_map_action)
+		}
+		button.setOnClickListener {
+			if (MapProjectionService.active.value == true) MapProjectionService.stop(requireContext())
+			else try {
+				val owner = me.hufman.androidautoidrive.projection.MapFrames.owner
+				if (owner == null) {
+					Toast.makeText(requireContext(), R.string.live_map_connect, Toast.LENGTH_LONG).show()
+					return@setOnClickListener
+				}
+				androidx.appcompat.app.AlertDialog.Builder(requireContext())
+					.setTitle(R.string.live_map_action)
+					.setMessage(R.string.live_map_warning)
+					.setNegativeButton(android.R.string.cancel, null)
+					.setPositiveButton(android.R.string.ok) { _, _ ->
+						if (isResumed && owner == me.hufman.androidautoidrive.projection.MapFrames.owner) {
+							shareSession = owner
+							try {
+								shareMap.launch(manager.createScreenCaptureIntent())
+							} catch (_: RuntimeException) {
+								shareSession = null
+								Toast.makeText(requireContext(), R.string.live_map_failed, Toast.LENGTH_LONG).show()
+							}
+						}
+					}.show()
+			} catch (_: RuntimeException) {
+				Toast.makeText(requireContext(), R.string.live_map_failed, Toast.LENGTH_LONG).show()
+			}
+		}
+	}
+
 	val viewModel by viewModels<NavigationStatusModel> { NavigationStatusModel.Factory(requireContext().applicationContext) }
 	val placeSearch by lazy { PlaceSearchProvider(requireContext()).getInstance() }
 	val filter by lazy { NavSearchFilter(placeSearch, viewModel.autocompleteResults) }
@@ -52,9 +111,10 @@ class NavigationPageFragment: Fragment() {
 		// autocomplete behaviors
 		val autocomplete = binding.root.findViewById<AutoCompleteTextView>(R.id.txtNavigationAddress)
 		autocomplete.setAdapter(adapter)
-		fun launch(provider: String, uri: String?, allowLauncher: Boolean = false) {
-			if (uri == null && !allowLauncher) {
-				autocomplete.error = getString(R.string.drive_enter_address)
+		bindLiveMap(binding.root)
+		fun launch(provider: String?, uri: String?, allowLauncher: Boolean = false, secondary: String? = null) {
+			if (uri == null && (!allowLauncher || autocomplete.text.isNotBlank())) {
+				autocomplete.error = getString(if (autocomplete.text.isBlank()) R.string.drive_enter_address else R.string.drive_bad_target)
 				return
 			}
 			fun open(intent: Intent?): Boolean {
@@ -69,7 +129,8 @@ class NavigationPageFragment: Fragment() {
 				}
 			}
 			if (uri != null && open(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(provider))) return
-			if (allowLauncher && open(requireContext().packageManager.getLaunchIntentForPackage(provider))) {
+			if (uri != null && secondary != null && open(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(secondary))) return
+			if (allowLauncher && provider != null && open(requireContext().packageManager.getLaunchIntentForPackage(provider))) {
 				if (uri != null) Toast.makeText(requireContext(), R.string.drive_no_handoff, Toast.LENGTH_LONG).show()
 				return
 			}
@@ -85,6 +146,15 @@ class NavigationPageFragment: Fragment() {
 		}
 		binding.root.findViewById<View>(R.id.startFlitsmeister).setOnClickListener {
 			launch("nl.flitsmeister", PhoneRoute.flitsmeister(phoneDestination()), allowLauncher = true)
+		}
+		binding.root.findViewById<View>(R.id.startHere).setOnClickListener {
+			launch(PhoneRoute.HERE_PACKAGE, PhoneRoute.here(phoneDestination()))
+		}
+		binding.root.findViewById<View>(R.id.startOsmAnd).setOnClickListener {
+			launch(PhoneRoute.OSMAND_PACKAGE, PhoneRoute.osmand(phoneDestination()), secondary = PhoneRoute.OSMAND_PLUS_PACKAGE)
+		}
+		binding.root.findViewById<View>(R.id.startOpenStreetMap).setOnClickListener {
+			launch(null, PhoneRoute.openStreetMap(phoneDestination()))
 		}
 		autocomplete.onItemClickListener = AdapterView.OnItemClickListener { adapterView, _, index, _ ->
 			val result = (adapterView.getItemAtPosition(index) as? MapResultViewModel)?.result

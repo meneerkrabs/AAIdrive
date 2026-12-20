@@ -21,15 +21,19 @@ data class AddonAppInfo(val name: String, val icon: Drawable, val packageName: S
 	fun featuresString(): Context.() -> String {
 		val appInfo = this
 		return {
+			fun permission(label: Int) = if (appInfo.carConnectionRequested) {
+				getString(R.string.addon_android_permission, getString(label))
+			} else getString(label)
+
 			listOfNotNull(
 				if (appInfo.carConnectionRequested) {
-					if (appInfo.carConnectionGranted) getString(R.string.addonConnectionPermissionGranted) else getString(R.string.addonConnectionPermissionDeclined)
+					if (appInfo.carConnectionGranted) getString(R.string.addon_direct_access) else getString(R.string.addonConnectionPermissionDeclined)
 				} else null,
 				if (appInfo.cdsNormalRequested) {
-					if (appInfo.cdsNormalGranted) getString(R.string.addonNormalPermissionGranted) else getString(R.string.addonNormalPermissionDeclined)
+					permission(if (appInfo.cdsNormalGranted) R.string.addonNormalPermissionGranted else R.string.addonNormalPermissionDeclined)
 				} else null,
 				if (appInfo.cdsPersonalRequested) {
-					if (appInfo.cdsPersonalGranted) getString(R.string.addonPersonalPermissionGranted) else getString(R.string.addonPersonalPermissionDeclined)
+					permission(if (appInfo.cdsPersonalGranted) R.string.addonPersonalPermissionGranted else R.string.addonPersonalPermissionDeclined)
 				} else null
 			).joinToString("\n")
 		}

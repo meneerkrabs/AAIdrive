@@ -5,5 +5,5 @@
     <string name="drive_start_flitsmeister">Flitsmeister</string>
     <string name="drive_maps_missing">Navigatie-app niet geïnstalleerd of niet beschikbaar</string>
     <string name="drive_no_handoff">Kies de bestemming in Flitsmeister. Het adres is niet overgenomen.</string>
-    <string name="drive_maps_hint">Typ hierboven een adres. Schakel meldingen in AAIdrive in en open de actieve route bij Meldingen in iDrive voor live aanwijzingen.</string>
+    <string name="drive_maps_hint">Vul een adres of coördinaten in. Controleer de bestemming in de app voor vertrek.</string>
 </resources>

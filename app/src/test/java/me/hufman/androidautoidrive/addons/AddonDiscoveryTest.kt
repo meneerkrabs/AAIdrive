@@ -105,6 +105,21 @@ class AddonDiscoveryTest {
 	}
 
 	@Test
+	fun directCarServiceDoesNotImplyAndroidCdsGrants() {
+		val car = installedAddonsByName.getValue("connection.yay")
+		car.cdsNormalGranted = false
+		car.cdsPersonalRequested = false
+		car.cdsPersonalGranted = false
+		val result = AddonDiscovery(packageManager).discoverApps().single { it.packageName == car.packageName }
+		assertNotNull(result.intentConnectionService)
+		assertEquals(true, result.carConnectionRequested)
+		assertEquals(true, result.cdsNormalRequested)
+		assertEquals(false, result.cdsNormalGranted)
+		assertEquals(false, result.cdsPersonalRequested)
+		assertEquals(false, result.cdsPersonalGranted)
+	}
+
+	@Test
 	fun testDiscovery() {
 		val discovery = AddonDiscovery(packageManager)
 		val discoveredAddons = discovery.discoverApps()

@@ -1,0 +1,15 @@
+<resources>
+    <string name="update_auto">Dagelijks op GitHub naar updates voor AAIdrive+ zoeken</string>
+    <string name="update_check">Nu controleren</string>
+    <string name="update_checking">GitHub controleren…</string>
+    <string name="update_latest">Geen nieuwere stabiele versie gevonden.</string>
+    <string name="update_error">Controle op een geschikte, geverifieerde versie is mislukt. Probeer het later opnieuw.</string>
+    <string name="update_available">AAIdrive+ %1$s is beschikbaar (%2$s).</string>
+    <string name="update_install">Downloaden en installeren</string>
+    <string name="update_permission">Sta installatie toe in de Android-instellingen en tik daarna nogmaals op Downloaden en installeren.</string>
+    <string name="update_working">Update downloaden en controleren…</string>
+    <string name="update_vehicle">Verbreek de verbinding met de auto voordat je gaat updaten.</string>
+    <string name="update_cancelled">Update geannuleerd.</string>
+    <string name="update_failed">Downloaden, controleren of installeren is mislukt. Laat de huidige app geïnstalleerd en probeer het later opnieuw.</string>
+    <string name="update_confirm">Bevestig de installatie in Android.</string>
+</resources>

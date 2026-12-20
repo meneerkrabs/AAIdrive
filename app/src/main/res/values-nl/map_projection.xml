@@ -1,0 +1,5 @@
+<resources>
+    <string name="map_projection_channel">Kaart delen</string>
+    <string name="map_projection_title">Scherminhoud wordt live gedeeld met iDrive</string>
+    <string name="map_projection_stop">Delen stoppen</string>
+</resources>

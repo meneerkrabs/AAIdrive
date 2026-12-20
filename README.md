@@ -2,7 +2,7 @@
 
 Independent community fork of [BimmerGestalt/AAIdrive](https://github.com/BimmerGestalt/AAIdrive). Uses Connected Apps, **not Android Auto projection**. No affiliation with the upstream maintainer, BMW, MINI or Google. AI-assisted changes belong to this fork only. Please [report fork issues here](https://github.com/meneerkrabs/AAIdrive/issues), not upstream.
 
-[Download the latest release](https://github.com/meneerkrabs/AAIdrive/releases/latest) · [CI checks](https://github.com/meneerkrabs/AAIdrive/actions/workflows/drive-apk.yml) · [Open issues](docs/fork-status.md) · [Closed issues and PRs (NL)](docs/archief/README.md)
+[Download the latest release](https://github.com/meneerkrabs/AAIdrive/releases/latest) · [CI checks](https://github.com/meneerkrabs/AAIdrive/actions/workflows/drive-apk.yml) · [Open issues](docs/fork-status.md) · [Closed issues and PRs (NL)](docs/archief/README.md) · [Optional iDrive add-ons](docs/idriveconnect-addons.md)
 
 ### Try the phone navigation build
 
@@ -10,7 +10,9 @@ Independent community fork of [BimmerGestalt/AAIdrive](https://github.com/Bimmer
 2. Release APKs use a dedicated fork signing key. They cannot update an upstream or debug installation signed with another key, despite sharing the package name. Prefer a separate device for testing. Removing an existing installation deletes local app data. The `AAIdrive-plus-debug` Actions artifact is a separate development build, **not** a release.
 3. While parked, set up the supported My BMW or MINI connection. In AAIdrive, enable Notifications and grant notification access only if you want to display them in the car. Other messages can be visible to passengers too.
 4. Open **Navigation**. Enter an address or coordinates and choose **Google Maps**, **Waze** or **Flitsmeister** on the phone. Check the destination before driving. Flitsmeister uses an Android `geo:` request if supported; otherwise it opens without a destination. Each provider handles its own route, traffic, audio and account requirements.
-5. Open **Notifications** in iDrive. Supported navigation-category messages are pinned and refreshed without repeated alert sounds. The content depends on what the installed app actually publishes. Stop the route and check that its item disappears. There is no live screen mirror, speed-camera database, or control of a third-party app through the rotary knob.
+5. For the phone’s actual live navigation image on the central car display, use **Navigation → Share map with iDrive** and open **Live map** in the car. [Setup, privacy limits and emulator test](docs/live-map.md). Select only the navigation app in Android, never the entire screen. Supported Android 14 QPR2 or newer and compatible RHMI hardware are required. Alternatively, **Notifications** shows supported turn text, not the map.
+
+**Updates:** the signed fork checks [the latest stable release](https://github.com/meneerkrabs/AAIdrive/releases/latest) on phone foreground at most once per day when disconnected. Turn this off or check manually under **Settings**. Checking contacts GitHub, not a location service. APK download requires a tap. The app checks the ABI or universal fallback, GitHub SHA-256 digest, package, signing certificate and version before opening Android’s installer. Confirm installation yourself while parked and disconnected. Android may ask to allow installation from AAIdrive. You can revoke this later. Builds before this updater need one manual upgrade.
 
 The default `nomap` build has no bundled map SDK or analytics. No Maps or Mapbox key is required. Spotify developer features require a configured client; the public build includes no credentials. Optional Mapbox code adds an estimated next turn, remaining distance and ETA to its own route, **not** to Google Maps or Waze. It requires a separate build, an access token and road validation.
 

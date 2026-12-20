@@ -1,0 +1,14 @@
+<resources>
+    <string name="live_map_label">Livekaart</string>
+    <string name="live_map_idle">Open AAIdrive op telefoon\nNavigatie · Kaart delen</string>
+    <string name="live_map_action">Kaart delen met iDrive</string>
+    <string name="live_map_stop">Kaart delen stoppen</string>
+    <string name="live_map_tip">Parkeer eerst. Kies één app en selecteer je navigatieapp. Deel niet je hele scherm. Open Livekaart in de auto. Draai je telefoon voor breedbeeld.</string>
+    <string name="live_map_failed">Delen niet gestart. Probeer het opnieuw op de telefoon.</string>
+    <string name="drive_here">HERE WeGo</string>
+    <string name="drive_osmand">OsmAnd</string>
+    <string name="drive_openstreetmap">OpenStreetMap (web)</string>
+    <string name="drive_bad_target">Voer een adres of geldige coördinaten in.</string>
+    <string name="live_map_connect">Maak verbinding met iDrive en wacht tot Livekaart in de auto verschijnt.</string>
+    <string name="live_map_warning">Kies “Eén app” en selecteer je navigatieapp. Annuleer als die optie ontbreekt. Als je het hele scherm deelt, kunnen passagiers andere apps en meldingen zien. Android beheert deze keuze en AAIdrive kan die niet controleren.</string>
+</resources>

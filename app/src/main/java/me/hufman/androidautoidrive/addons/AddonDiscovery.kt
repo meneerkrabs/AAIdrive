@@ -27,63 +27,45 @@ class AddonDiscovery(val packageManager: PackageManager) {
 		return null
 	}
 
+	private fun loadApp(packageName: String): AddonAppInfo {
+		val pkg = packageManager.getPackageInfoCompat(packageName, PackageManager.GET_PERMISSIONS)
+		val name = pkg?.applicationInfo?.loadLabel(packageManager)?.toString() ?: ""
+		val icon = pkg?.applicationInfo?.loadIcon(packageManager) ?: ColorDrawable(0)
+		val permissions = pkg?.requestedPermissions.orEmpty()
+		return AddonAppInfo(name, icon, packageName).apply {
+			intentOpen = resolveIntent(Intent(Intent.ACTION_MAIN).setPackage(packageName))
+			intentSettings = resolveIntent(Intent(ACTION_APPLICATION_PREFERENCES).setPackage(packageName))
+			cdsNormalRequested = PERMISSION_NORMAL in permissions
+			cdsPersonalRequested = PERMISSION_PERSONAL in permissions
+			cdsNormalGranted = cdsNormalRequested && packageManager.checkPermission(PERMISSION_NORMAL, packageName) == PERMISSION_GRANTED
+			cdsPersonalGranted = cdsPersonalRequested && packageManager.checkPermission(PERMISSION_PERSONAL, packageName) == PERMISSION_GRANTED
+		}
+	}
+
 	fun discoverApps(): List<AddonAppInfo> {
 		val discovered = HashMap<String, AddonAppInfo>()
-
 		val intentDataService = Intent(INTENT_DATA_SERVICE)
 		packageManager.queryIntentServicesCompat(intentDataService, 0).forEach { resolveInfo ->
-			// load up the requested permissions for this app
 			val packageName = resolveInfo.serviceInfo.packageName
-			val packageInfo = packageManager.getPackageInfoCompat(packageName, PackageManager.GET_PERMISSIONS)
-
-			var cdsNormalRequested = false
-			var cdsPersonalRequested = false
-			packageInfo?.requestedPermissions?.forEach {
-				if (it == PERMISSION_NORMAL) {
-					cdsNormalRequested = true
-				}
-				if (it == PERMISSION_PERSONAL) {
-					cdsPersonalRequested = true
-				}
-			}
-			if (cdsNormalRequested || cdsPersonalRequested) {
-				val name = packageInfo?.applicationInfo?.loadLabel(packageManager)?.toString() ?: ""
-				val icon = packageInfo?.applicationInfo?.loadIcon(packageManager) ?: ColorDrawable(0)
-				val cdsNormalGranted = packageManager.checkPermission(PERMISSION_NORMAL, packageName) == PERMISSION_GRANTED
-				val cdsPersonalGranted = packageManager.checkPermission(PERMISSION_PERSONAL, packageName) == PERMISSION_GRANTED
-				val appInfo = AddonAppInfo(name, icon, packageName).also {
-					it.intentOpen = resolveIntent(Intent(Intent.ACTION_MAIN).setPackage(packageName))
-					it.intentSettings = resolveIntent(Intent(ACTION_APPLICATION_PREFERENCES).setPackage(packageName))
-					it.intentDataService = Intent(INTENT_DATA_SERVICE).setPackage(packageName)
-					it.cdsNormalRequested = cdsNormalRequested
-					it.cdsNormalGranted = cdsNormalGranted
-					it.cdsPersonalRequested = cdsPersonalRequested
-					it.cdsPersonalGranted = cdsPersonalGranted
-				}
-				discovered[packageName] = appInfo
+			val app = loadApp(packageName)
+			if (app.cdsNormalRequested || app.cdsPersonalRequested) {
+				app.intentDataService = Intent(INTENT_DATA_SERVICE).setPackage(packageName)
+				discovered[packageName] = app
 			}
 		}
 
 		val intentCarService = Intent(INTENT_CONNECTION_SERVICE)
 		packageManager.queryIntentServicesCompat(intentCarService, 0).forEach { resolveInfo ->
 			val packageName = resolveInfo.serviceInfo.packageName
-			val packageInfo = packageManager.getPackageInfoCompat(packageName, 0)
-			val name = packageInfo?.applicationInfo?.loadLabel(packageManager)?.toString() ?: ""
-			val icon = packageInfo?.applicationInfo?.loadIcon(packageManager) ?: ColorDrawable(0)
-			val appInfo = discovered[packageName] ?: AddonAppInfo(name, icon, packageName).also {
-				it.intentOpen = resolveIntent(Intent(Intent.ACTION_MAIN).setPackage(packageName))
-				it.intentSettings = resolveIntent(Intent(ACTION_APPLICATION_PREFERENCES).setPackage(packageName))
-				it.intentConnectionService = Intent(INTENT_CONNECTION_SERVICE).setPackage(packageName)
-				// a direct car connection can provide all the same
-				it.cdsNormalRequested = true
-				it.cdsNormalGranted = true
-				it.cdsPersonalRequested = true
-				it.cdsPersonalGranted = true
-				// show the checkboxes about the car connection
-				it.carConnectionRequested = true
-				it.carConnectionGranted = true     // TODO support disabling like the MusicApp swiping
+			// Keep the existing data-service precedence for packages exposing both roles.
+			discovered.getOrPut(packageName) {
+				loadApp(packageName).apply {
+					intentConnectionService = Intent(INTENT_CONNECTION_SERVICE).setPackage(packageName)
+					// The direct connection is independent of Android's CDS permissions.
+					carConnectionRequested = true
+					carConnectionGranted = true
+				}
 			}
-			discovered[packageName] = appInfo
 		}
 
 		val results = ArrayList(discovered.values)

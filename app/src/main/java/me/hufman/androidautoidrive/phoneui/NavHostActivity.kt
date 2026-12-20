@@ -18,6 +18,7 @@ import me.hufman.androidautoidrive.*
 import me.hufman.androidautoidrive.databinding.NavHeaderBinding
 import me.hufman.androidautoidrive.phoneui.viewmodels.ConnectionStatusModel
 import me.hufman.androidautoidrive.phoneui.viewmodels.viewModels
+import me.hufman.androidautoidrive.updates.DriveUpdates
 
 class NavHostActivity: AppCompatActivity() {
 
@@ -61,10 +62,16 @@ class NavHostActivity: AppCompatActivity() {
 		drawerLayout?.post { drawerLayout.openDrawer(GravityCompat.START) }
 	}
 
+	internal val updates by viewModels<DriveUpdates>()
+	internal val vehicleConnected: Boolean
+		get() = CarInformation.isConnected || connectionViewModel.isCarConnected.value == true ||
+				connectionViewModel.isBtConnected.value == true
+
 	override fun onResume() {
 		super.onResume()
 
 		startService()
+		if (!isFinishing) updates.check(vehicleConnected)
 	}
 
 	fun setupNavHeader() {

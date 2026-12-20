@@ -5,7 +5,9 @@ import sys
 import xml.etree.ElementTree as ET
 
 expected = {"mapsAddress", "wazeCoordinates", "wazeAddress", "flitsmeisterAddress",
-            "androidNavigationExtrasAndPopupPolicy"}
+            "androidNavigationExtrasAndPopupPolicy", "hereCoordinates", "osmAndCoordinates",
+            "openStreetMapPin", "liveMapNeverRequestsConsentWhenOpeningNavigation",
+            "invalidFlitsmeisterCoordinatesShowErrorWithoutLaunching"}
 passed = set()
 for report in Path(sys.argv[1]).rglob("TEST-*.xml"):
     for test in ET.parse(report).iter("testcase"):

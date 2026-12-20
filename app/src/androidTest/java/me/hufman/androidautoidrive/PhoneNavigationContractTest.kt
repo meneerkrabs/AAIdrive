@@ -27,7 +27,7 @@ import org.junit.runner.RunWith
 class PhoneNavigationContractTest {
 	private val context = InstrumentationRegistry.getInstrumentation().targetContext
 
-	private fun checkLaunch(button: Int, provider: String, query: String, uri: String) {
+	private fun checkLaunch(button: Int, provider: String?, query: String, uri: String) {
 		AppSettings.saveSetting(context, AppSettings.KEYS.FIRST_START_DONE, "true")
 		ActivityScenario.launch(NavHostActivity::class.java).use { scenario ->
 			scenario.onActivity {
@@ -39,7 +39,7 @@ class PhoneNavigationContractTest {
 				// Capture the real outgoing intent. Do not send a destination to installed providers.
 				Intents.intending(hasAction(Intent.ACTION_VIEW)).respondWith(ActivityResult(Activity.RESULT_OK, null))
 				onView(withId(R.id.txtNavigationAddress)).perform(replaceText(query), closeSoftKeyboard())
-				onView(withId(button)).perform(click())
+				onView(withId(button)).perform(scrollTo(), click())
 				val intent = Intents.getIntents().filter { it.action == Intent.ACTION_VIEW }.single()
 				assertEquals(provider, intent.`package`)
 				assertEquals(uri, intent.dataString)
@@ -48,6 +48,31 @@ class PhoneNavigationContractTest {
 			}
 		}
 	}
+
+	@Test fun liveMapNeverRequestsConsentWhenOpeningNavigation() {
+		AppSettings.saveSetting(context, AppSettings.KEYS.FIRST_START_DONE, "true")
+		ActivityScenario.launch(NavHostActivity::class.java).use { scenario ->
+			scenario.onActivity {
+				it.findViewById<DrawerLayout>(R.id.drawer_layout).closeDrawers()
+				it.findNavController(R.id.nav_host_fragment).navigate(R.id.nav_navigation)
+			}
+			InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+			scenario.onActivity {
+				val button = it.findViewById<android.view.View>(R.id.liveMap)
+				assertEquals(android.os.Build.VERSION.SDK_INT >= 34, button.isShown)
+				assertFalse(me.hufman.androidautoidrive.projection.MapProjectionService.active.value == true)
+			}
+		}
+	}
+
+	@Test fun hereCoordinates() = checkLaunch(R.id.startHere, "com.here.app.maps",
+		"52.09, 5.12", "https://share.here.com/r/mylocation/52.09,5.12?m=d")
+
+	@Test fun osmAndCoordinates() = checkLaunch(R.id.startOsmAnd, "net.osmand",
+		"52.09, 5.12", "https://osmand.net/map/?finish=52.09,5.12&profile=car")
+
+	@Test fun openStreetMapPin() = checkLaunch(R.id.startOpenStreetMap, null, "52.09, 5.12",
+		"https://www.openstreetmap.org/?mlat=52.09&mlon=5.12#map=16/52.09/5.12")
 
 	@Test fun mapsAddress() = checkLaunch(R.id.startPhoneMaps, "com.google.android.apps.maps",
 		"Utrecht A&B", "google.navigation:q=Utrecht+A%26B&mode=d")
@@ -60,6 +85,31 @@ class PhoneNavigationContractTest {
 
 	@Test fun flitsmeisterAddress() = checkLaunch(R.id.startFlitsmeister, "nl.flitsmeister",
 		"Utrecht A&B", "geo:0,0?q=Utrecht%20A%26B")
+
+	@Test fun invalidFlitsmeisterCoordinatesShowErrorWithoutLaunching() {
+		AppSettings.saveSetting(context, AppSettings.KEYS.FIRST_START_DONE, "true")
+		ActivityScenario.launch(NavHostActivity::class.java).use { scenario ->
+			scenario.onActivity {
+				it.findViewById<DrawerLayout>(R.id.drawer_layout).closeDrawers()
+				it.findNavController(R.id.nav_host_fragment).navigate(R.id.nav_navigation)
+			}
+			Intents.init()
+			try {
+				for (action in listOf(Intent.ACTION_VIEW, Intent.ACTION_MAIN)) {
+					Intents.intending(hasAction(action)).respondWith(ActivityResult(Activity.RESULT_OK, null))
+				}
+				onView(withId(R.id.txtNavigationAddress)).perform(replaceText("91,2"), closeSoftKeyboard())
+				onView(withId(R.id.startFlitsmeister)).perform(scrollTo(), click())
+				scenario.onActivity {
+					val address = it.findViewById<android.widget.AutoCompleteTextView>(R.id.txtNavigationAddress)
+					assertEquals(it.getString(R.string.drive_bad_target), address.error?.toString())
+				}
+				assertTrue(Intents.getIntents().none { it.action == Intent.ACTION_VIEW || it.action == Intent.ACTION_MAIN })
+			} finally {
+				Intents.release()
+			}
+		}
+	}
 
 	@Suppress("DEPRECATION")
 	private fun notification(provider: String): StatusBarNotification {

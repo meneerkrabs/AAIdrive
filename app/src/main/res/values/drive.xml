@@ -5,5 +5,5 @@
     <string name="drive_start_flitsmeister">Flitsmeister</string>
     <string name="drive_maps_missing">Navigation app not installed or unavailable</string>
     <string name="drive_no_handoff">Select your destination in Flitsmeister. The address was not passed on.</string>
-    <string name="drive_maps_hint">Type an address above. For live directions in iDrive, enable notifications in AAIdrive and open the active route in Notifications.</string>
+    <string name="drive_maps_hint">Enter an address or coordinates. Check the destination in the app before driving.</string>
 </resources>

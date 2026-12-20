@@ -1,0 +1,5 @@
+<resources>
+    <string name="map_projection_channel">Map sharing</string>
+    <string name="map_projection_title">Sharing live screen content with iDrive</string>
+    <string name="map_projection_stop">Stop sharing</string>
+</resources>

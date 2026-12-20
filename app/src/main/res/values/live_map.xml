@@ -1,0 +1,14 @@
+<resources>
+    <string name="live_map_label">Live map</string>
+    <string name="live_map_idle">Open AAIdrive on phone\nNavigation · Share map</string>
+    <string name="live_map_action">Share map with iDrive</string>
+    <string name="live_map_stop">Stop sharing map</string>
+    <string name="live_map_tip">Park first. Select one app, then your navigation app. Do not share the whole screen. Open Live map in the car. Landscape works best.</string>
+    <string name="live_map_failed">Could not start sharing. Try again on your phone.</string>
+    <string name="drive_here">HERE WeGo</string>
+    <string name="drive_osmand">OsmAnd</string>
+    <string name="drive_openstreetmap">OpenStreetMap (web)</string>
+    <string name="drive_bad_target">Enter an address or valid coordinates.</string>
+    <string name="live_map_connect">Connect to iDrive and wait for Live map to appear in the car.</string>
+    <string name="live_map_warning">Select “A single app” and choose your navigation app. If that option is missing, cancel. Sharing the entire screen exposes other apps and notifications to passengers. Android controls the choice and AAIdrive cannot verify it.</string>
+</resources>
