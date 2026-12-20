@@ -103,9 +103,9 @@ class GlobalMetadata(app: RHMIApplication, var controller: MusicController, priv
 			addPrevious()
 			queue.add(currentSong)
 			addNext()
-			if (index < songQueue.count()) {
-				queue.addAll(songQueue.subList(index + 1, min(songQueue.count(), index + QUEUE_NEXT_COUNT)))
-			}
+			val nextIndex = index + 1
+			val nextCount = min(QUEUE_NEXT_COUNT, songQueue.size - nextIndex)
+			queue.addAll(songQueue.subList(nextIndex, nextIndex + nextCount))
 		} else {
 			addPrevious()
 			if (currentSong != null) { queue.add(currentSong) }

@@ -31,6 +31,7 @@ git clone https://github.com/BimmerGestalt/Simulator-kt.git build/headunit
 git -C build/headunit checkout --detach 698402015105fe74fe819502a5eae47d31b23954
 (cd build/headunit && ./gradlew :app:assembleDebug)
 adb -s "$ANDROID_SERIAL" install build/headunit/app/build/outputs/apk/debug/app-debug.apk
+adb -s "$ANDROID_SERIAL" shell wm density 300
 adb -s "$ANDROID_SERIAL" shell wm user-rotation lock 1
 python3 .github/scripts/simulator_test.py "$ANDROID_SERIAL" build/drive-evidence
 ```

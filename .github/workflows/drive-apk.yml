@@ -35,6 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -B .github/scripts/test_package_apks.py
+          python3 -B .github/scripts/test_simulator_driver.py
           python3 .github/scripts/package_apks.py app/build/outputs/apk/nomapNonalyticsFull/debug dist
           cd dist
           sha256sum --check SHA256SUMS
@@ -109,7 +110,7 @@ jobs:
           emulator-port: 5554
           script: |
             CI=false ./gradlew -PdriveDeviceTests=true --max-workers=2 :app:connectedNomapNonalyticsFullDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=me.hufman.androidautoidrive.PhoneNavigationContractTest
-            if [ "${{ matrix.api }}" = "35" ]; then adb -s emulator-5554 install build/headunit/app/build/outputs/apk/debug/app-debug.apk && adb -s emulator-5554 shell wm user-rotation lock 1 && python3 .github/scripts/simulator_test.py emulator-5554 build/drive-evidence; fi
+            if [ "${{ matrix.api }}" = "35" ]; then adb -s emulator-5554 install build/headunit/app/build/outputs/apk/debug/app-debug.apk && adb -s emulator-5554 shell wm density 300 && adb -s emulator-5554 shell wm user-rotation lock 1 && python3 .github/scripts/simulator_test.py emulator-5554 build/drive-evidence; fi
       - name: Check device results
         run: python3 .github/scripts/verify_device_tests.py app/build/outputs/androidTest-results/connected
       - name: Keep Android test results

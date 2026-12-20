@@ -1039,6 +1039,45 @@ class MusicAppTest {
 	}
 
 	@Test
+	fun testQueueWindowAfterShrinkAndClear() {
+		val mockServer = MockBMWRemotingServer()
+		val app = RHMIApplicationEtch(mockServer, 1)
+		app.loadFromXML(carAppResources.getUiDescription()?.readBytes() as ByteArray)
+		val queueView = EnqueuedView(app.states[IDs.QUEUE_STATE]!!, musicController, graphicsHelpers, MusicImageIDsMultimedia)
+		fun table() = mockServer.data[IDs.QUEUE_LIST_MODEL] as BMWRemoting.RHMIDataTable
+		var songs = List(5) { MusicMetadata(queueId=it.toLong(), title="Song $it") }
+		whenever(musicController.getQueue()) doAnswer { QueueMetadata(songs=songs) }
+		queueView.show()
+		val callback = queueView.listComponent.requestDataCallback!!
+		callback.onRequestData(3, 2)
+		assertEquals("Song 3", table().data[0][3])
+
+		songs = songs.take(2)
+		queueView.redraw()
+		val initial = table()
+		assertEquals(2, initial.totalRows)
+		assertEquals(0, initial.numRows)
+		callback.onRequestData(3, 2)
+		callback.onRequestData(2, 1)
+		callback.onRequestData(-1, 2)
+		callback.onRequestData(0, -1)
+		callback.onRequestData(Int.MAX_VALUE, 1)
+		assertSame(initial, table())
+
+		callback.onRequestData(1, Int.MAX_VALUE)
+		assertEquals(1, table().fromRow)
+		assertEquals(1, table().numRows)
+		assertEquals("Song 1", table().data[0][3])
+
+		songs = emptyList()
+		queueView.redraw()
+		callback.onRequestData(0, 2)
+		callback.onRequestData(1, 1)
+		assertEquals("<Empty Queue>", table().data.single()[3])
+		assertTrue(queueView.visibleRows.isEmpty())
+	}
+
+	@Test
 	fun testQueueRedraw_QueueDifferentThanCurrent() {
 		val mockServer = MockBMWRemotingServer()
 		val app = RHMIApplicationEtch(mockServer, 1)
@@ -1307,6 +1346,22 @@ class MusicAppTest {
 		assertEquals(0, queueView.selectedIndex)
 		assertEquals(true, mockServer.properties[IDs.QUEUE_TITLE_COMPONENT]!![RHMIProperty.PropertyId.VISIBLE.id] as Boolean?)
 		assertEquals(true, mockServer.properties[IDs.QUEUE_SUBTITLE_COMPONENT]!![RHMIProperty.PropertyId.VISIBLE.id] as Boolean?)
+	}
+
+	@Test
+	fun testInstrumentClusterQueueLimits() {
+		val mockServer = MockBMWRemotingServer()
+		val app = RHMIApplicationEtch(mockServer, 1)
+		app.loadFromXML(carAppResources.getUiDescription()?.readBytes() as ByteArray)
+		val songs = List(50) { MusicMetadata(queueId=it.toLong(), title="Song $it") }
+		whenever(musicController.getQueue()) doReturn QueueMetadata(songs=songs)
+		whenever(musicController.getMetadata()) doReturn songs[20]
+		GlobalMetadata(app, musicController).redraw()
+
+		val playlist = mockServer.data[IDs.IC_PLAYLIST_MODEL] as BMWRemoting.RHMIDataTable
+		val expected = songs.subList(5, 20).map { it.title } + listOf("< Back", "Song 20", "Next >") +
+				songs.subList(21, 46).map { it.title }
+		assertEquals(expected, playlist.data.map { it[1] })
 	}
 
 	@Test

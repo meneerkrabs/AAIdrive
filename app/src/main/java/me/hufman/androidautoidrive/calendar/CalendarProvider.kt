@@ -148,8 +148,7 @@ class CalendarProvider(val context: Context, val appSettings: AppSettings) {
 		} catch (e: SecurityException) { null }
 
 		val calendars = ArrayList<PhoneCalendar>()
-		if (cursor != null) {
-			cursor.moveToFirst()
+		cursor?.use {
 			while (cursor.moveToNext()) {
 				val name = cursor.getString(INDEX_CALENDAR_NAME)
 				val visible = cursor.getInt(INDEX_CALENDAR_VISIBLE) == 1
@@ -157,7 +156,6 @@ class CalendarProvider(val context: Context, val appSettings: AppSettings) {
 				calendars.add(PhoneCalendar(name, visible, color))
 			}
 		}
-		cursor?.close()
 		calendars.sortBy { it.name }
 		return calendars
 	}
@@ -198,8 +196,7 @@ class CalendarProvider(val context: Context, val appSettings: AppSettings) {
 				CalendarContract.Instances.query(context.contentResolver, PROJECTION, queryStart.timeInMillis, queryEnd.timeInMillis)
 			}
 		} catch (e: SecurityException) { null }
-		if (cursor != null) {
-			cursor.moveToFirst()
+		cursor?.use {
 			while (cursor.moveToNext()) {
 				splitEventIntoDays(parseEvent(cursor)).forEach { event ->
 					if (event.start[Calendar.YEAR] == year &&
@@ -218,7 +215,6 @@ class CalendarProvider(val context: Context, val appSettings: AppSettings) {
 				}
 			}
 		}
-		cursor?.close()
 		events.sortBy { it.start }
 		return events
 	}

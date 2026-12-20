@@ -117,6 +117,8 @@ class EnqueuedView(val state: RHMIState, val musicController: MusicController, v
 
 		queueMetadata = newQueueMetadata
 		songsList.clear()
+		visibleRows = emptyList()
+		visibleRowsOriginalMusicMetadata = emptyList()
 		val songs = queueMetadata?.songs ?: emptyList()
 		if (songs.any {it.coverArt != null || it.coverArtUri != null}) {
 			listComponent.setProperty(RHMIProperty.PropertyId.LIST_COLUMNWIDTH, "57,90,10,*")
@@ -128,10 +130,8 @@ class EnqueuedView(val state: RHMIState, val musicController: MusicController, v
 			listComponent.setSelectable(true)
 			songsList.addAll(songs)
 			listComponent.requestDataCallback = RequestDataCallback { startIndex, numRows ->
-				showList(startIndex, numRows)
-
-				val endIndex = if (startIndex + numRows >= songsList.size) songsList.size - 1 else startIndex + numRows
-				visibleRows = songsListAdapter.realData.subList(startIndex, endIndex + 1).toMutableList()
+				if (numRows <= 0) return@RequestDataCallback
+				visibleRows = showList(startIndex, numRows) ?: return@RequestDataCallback
 				visibleRowsOriginalMusicMetadata = visibleRows.map { MusicMetadata.copy(it) }
 			}
 
@@ -222,15 +222,17 @@ class EnqueuedView(val state: RHMIState, val musicController: MusicController, v
 	/**
 	 * Shows the list component content from the start index for the specified number of rows.
 	 */
-	private fun showList(startIndex: Int = 0, numRows: Int = 10) {
-		val updatedList = ArrayList(songsList.subList(max(0, startIndex), min(songsList.size, startIndex + numRows)))
+	private fun showList(startIndex: Int, numRows: Int): List<MusicMetadata>? {
+		// RHMI can still request rows from the previous queue. Zero rows initializes pagination.
+		if (startIndex !in songsList.indices || numRows < 0) return null
+		val count = min(numRows, songsList.size - startIndex)
+		val updatedList = songsList.subList(startIndex, startIndex + count).toList()
 		if (updatedList.any {it.coverArt != null || it.coverArtUri != null}) {
 			listComponent.setProperty(RHMIProperty.PropertyId.LIST_COLUMNWIDTH, "57,90,10,*")
 		}   // don't collapse the column if this window of data happens to not have coverart, so no else branch here
 
-		if (startIndex >= 0) {
-			listComponent.getModel()?.value = songsListAdapter.getWindowList(startIndex, numRows)
-		}
+		listComponent.getModel()?.value = songsListAdapter.getWindowList(startIndex, count)
+		return updatedList
 	}
 
 	/**

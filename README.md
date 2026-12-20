@@ -2,7 +2,7 @@
 
 Independent community fork of [BimmerGestalt/AAIdrive](https://github.com/BimmerGestalt/AAIdrive). Uses Connected Apps, **not Android Auto projection**. No affiliation with the upstream maintainer, BMW, MINI or Google. AI-assisted changes belong to this fork only. Please [report fork issues here](https://github.com/meneerkrabs/AAIdrive/issues), not upstream.
 
-[Download the latest release](https://github.com/meneerkrabs/AAIdrive/releases/latest) · [CI checks](https://github.com/meneerkrabs/AAIdrive/actions/workflows/drive-apk.yml) · [Upstream issues and remaining tests](docs/fork-status.md)
+[Download the latest release](https://github.com/meneerkrabs/AAIdrive/releases/latest) · [CI checks](https://github.com/meneerkrabs/AAIdrive/actions/workflows/drive-apk.yml) · [Open issues](docs/fork-status.md) · [Closed issues and PRs (NL)](docs/archief/README.md)
 
 ### Try the phone navigation build
 

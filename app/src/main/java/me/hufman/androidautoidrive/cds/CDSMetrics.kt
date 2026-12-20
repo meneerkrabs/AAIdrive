@@ -18,33 +18,21 @@ import kotlin.math.max
 
 class CDSMetrics(val carInfo: CarInformation) {
 	companion object {
-		fun compassDirection(heading: Float?) = when (heading) {
-			null -> "-"
-			in   0.0 ..  22.5 -> L.CARINFO_HEADING_NORTH
-			in  22.5 ..  67.5 -> L.CARINFO_HEADING_NORTHEAST
-			in  67.5 .. 112.5 -> L.CARINFO_HEADING_EAST
-			in 112.5 .. 157.5 -> L.CARINFO_HEADING_SOUTHEAST
-			in 157.5 .. 202.5 -> L.CARINFO_HEADING_SOUTH
-			in 202.5 .. 247.5 -> L.CARINFO_HEADING_SOUTHWEST
-			in 247.5 .. 302.5 -> L.CARINFO_HEADING_WEST
-			in 302.5 .. 347.5 -> L.CARINFO_HEADING_NORTHWEST
-			in 347.5 .. 360.0 -> L.CARINFO_HEADING_NORTH
-			else -> "-"
+		private fun compassSector(heading: Float?) = when {
+			heading == null || heading !in 0f..360f -> null
+			heading <= 22.5f || heading > 337.5f -> L.CARINFO_HEADING_NORTH to "↑"
+			heading <= 67.5f -> L.CARINFO_HEADING_NORTHEAST to "↗"
+			heading <= 112.5f -> L.CARINFO_HEADING_EAST to "→"
+			heading <= 157.5f -> L.CARINFO_HEADING_SOUTHEAST to "↘"
+			heading <= 202.5f -> L.CARINFO_HEADING_SOUTH to "↓"
+			heading <= 247.5f -> L.CARINFO_HEADING_SOUTHWEST to "↙"
+			heading <= 292.5f -> L.CARINFO_HEADING_WEST to "←"
+			else -> L.CARINFO_HEADING_NORTHWEST to "↖"
 		}
 
-		fun compassArrow(heading: Float?) = when (heading) {
-			null -> ""
-			in   0.0 ..  22.5 -> "↑"
-			in  22.5 ..  67.5 -> "↗"
-			in  67.5 .. 112.5 -> "→"
-			in 112.5 .. 157.5 -> "↘"
-			in 157.5 .. 202.5 -> "↓"
-			in 202.5 .. 247.5 -> "↙"
-			in 247.5 .. 302.5 -> "←"
-			in 302.5 .. 347.5 -> "↖"
-			in 347.5 .. 360.0 -> "↑"
-			else -> ""
-		}
+		fun compassDirection(heading: Float?) = compassSector(heading)?.first ?: "-"
+
+		fun compassArrow(heading: Float?) = compassSector(heading)?.second ?: ""
 
 		/*
 			status: 0 - closed or tilted
@@ -61,7 +49,7 @@ class CDSMetrics(val carInfo: CarInformation) {
 			val windowState = when {
 				status == 0 && tiltPosition == 0 -> WindowState.State.CLOSED
 				tiltPosition > 0 && position == 0 -> WindowState.State.TILTED
-				position > 0 -> WindowState.State.OPENED
+				status == 2 || position > 0 -> WindowState.State.OPENED
 				else -> WindowState.State.CLOSED
 			}
 			val fullPosition = if (status == 2) {

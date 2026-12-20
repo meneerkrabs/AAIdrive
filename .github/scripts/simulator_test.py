@@ -18,8 +18,8 @@ def run(serial, output):
     if not re.fullmatch(r"emulator-[0-9]+", serial):
         raise ValueError("a dedicated Android emulator is required")
 
-    def adb(*args, binary=False):
-        return subprocess.check_output(["adb", "-s", serial, *args], text=not binary, timeout=15)
+    def adb(*args, binary=False, timeout=15):
+        return subprocess.check_output(["adb", "-s", serial, *args], text=not binary, timeout=timeout)
 
     def snapshot(name):
         (output / name).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
@@ -28,9 +28,15 @@ def run(serial, output):
     if "package:" not in adb("shell", "pm", "path", PACKAGE):
         raise RuntimeError("install Simulator-kt first")
     adb("shell", "am", "force-stop", PACKAGE)
-    adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity")
-    adb("forward", "--no-rebind", "tcp:14006", "tcp:4006")
+    forwarded = False
     try:
+        # A cold Compose launch on the software-rendered CI emulator can exceed 15 s.
+        launch = adb("shell", "am", "start", "-W", "-n", PACKAGE + "/.MainActivity", timeout=90)
+        if "Status: ok" not in launch.splitlines():
+            raise RuntimeError(f"Simulator failed to launch: {launch.strip()}")
+        print(launch.strip(), flush=True)
+        adb("forward", "--no-rebind", "tcp:14006", "tcp:4006")
+        forwarded = True
         command = ["./gradlew", "--max-workers=2", "-PdriveSimulator=true", ":app:" + TASK,
                    "--tests", TEST, "--rerun"]
         with subprocess.Popen(command, env={**os.environ, "CI": "false"}) as job:
@@ -68,8 +74,11 @@ def run(serial, output):
                 if job.poll() is None:
                     job.terminate()
     finally:
-        adb("forward", "--remove", "tcp:14006")
-        adb("shell", "am", "force-stop", PACKAGE)
+        try:
+            if forwarded:
+                adb("forward", "--remove", "tcp:14006")
+        finally:
+            adb("shell", "am", "force-stop", PACKAGE)
     report = Path("app/build/test-results") / TASK / ("TEST-" + TEST + ".xml")
     cases = list(ET.parse(report).iter("testcase"))
     if len(cases) != 1 or any(cases[0].find(k) is not None for k in ("skipped", "failure", "error")):
