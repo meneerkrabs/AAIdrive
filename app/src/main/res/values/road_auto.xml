@@ -1,0 +1,5 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="road_auto_map">Automatically open the map without a route when you open Live map in the MINI. Only with this screen in the foreground, once per connection.</string>
+    <string name="road_auto_disclosure">Set this up only while parked. Then open Live map in the MINI. The map shows your location on both screens and uses mobile data. Precise location and GPS must already be enabled and screen sharing must be off. Location use continues until you tap Stop.</string>
+    <string name="road_auto_enable">Enable</string>
+</resources>

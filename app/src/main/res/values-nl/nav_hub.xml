@@ -1,0 +1,8 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="nav_hub_destination">Waar wil je naartoe?</string>
+    <string name="nav_hub_open">Open AAIdrive-navigatie</string>
+    <string name="nav_hub_review">Controleer je bestemming of kies een favoriet voordat je de route start.</string>
+    <string name="nav_hub_optional">Kaart delen is optioneel. AAIdrive-navigatie werkt ook zonder schermdeling.</string>
+    <string name="nav_hub_other">Andere navigatieopties</string>
+    <string name="nav_hub_car">Start navigatie in de auto</string>
+</resources>

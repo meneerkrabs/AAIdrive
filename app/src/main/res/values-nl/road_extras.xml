@@ -1,0 +1,25 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="road_explore">Volg mijn positie zonder route</string>
+    <string name="road_following">Je positie wordt gevolgd</string>
+    <string name="road_end_map">Kaart stoppen</string>
+    <string name="road_home">Thuis</string>
+    <string name="road_work">Werk</string>
+    <string name="road_set_place">%1$s instellen</string>
+    <string name="road_edit_place">%1$s wijzigen</string>
+    <string name="road_save_place">Opslaan als %1$s</string>
+    <string name="road_recent">Recente bestemmingen</string>
+    <string name="road_clear_recent">Recente bestemmingen wissen</string>
+    <string name="road_clear_places">Thuis, Werk en recente bestemmingen wissen</string>
+    <string name="road_delete">Wissen</string>
+    <string name="road_storage_error">Opgeslagen plaatsen bijwerken mislukt. Probeer het opnieuw.</string>
+    <string name="road_manual">Gebruik de knoppen om te bevestigen of te annuleren.</string>
+    <string name="road_course">Rijrichting boven</string>
+    <string name="road_routes">Route kiezen</string>
+    <string name="road_previous">Vorige</string>
+    <string name="road_next">Volgende</string>
+    <string name="road_play">Afspelen</string>
+    <string name="road_pause">Pauze</string>
+    <string name="road_spotify">Spotify · %1$s</string>
+    <string name="road_car_help">Open Livekaart in iDrive. Draai om te zoomen, druk voor het menu. Geen schermdeling.</string>
+    <string name="road_traffic_help">NDW-meldingen in de buurt zijn alleen ter informatie in Nederland. Verkeer wijzigt de route of de verwachte aankomsttijd niet automatisch.</string>
+</resources>

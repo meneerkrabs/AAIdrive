@@ -1,0 +1,5 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="road_auto_map">Kaart automatisch openen zonder route bij Livekaart in de MINI. Alleen met dit scherm op de voorgrond, één keer per verbinding.</string>
+    <string name="road_auto_disclosure">Stel dit alleen in als je geparkeerd staat. Open daarna Livekaart in de MINI. De kaart toont je locatie op beide schermen en gebruikt mobiele data. Nauwkeurige locatie en gps moeten al aanstaan en schermdeling moet uitstaan. Locatiegebruik gaat door tot je op Stop tikt.</string>
+    <string name="road_auto_enable">Inschakelen</string>
+</resources>

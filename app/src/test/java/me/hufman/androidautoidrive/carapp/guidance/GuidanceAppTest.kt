@@ -278,4 +278,32 @@ class GuidanceAppTest {
 		assertEquals(2, sizes.size)
 		assertTrue(server.triggeredEvents.isEmpty())
 	}
+
+	@Test fun menuDismissalRequiresRealFocusLossOrFocusedDisconnect() {
+		var dismissed = 0
+		app.setMapControls({}, {}, { dismissed++ })
+		app.open()
+		focus(false)
+		assertEquals(0, dismissed)
+		focus(true)
+		client.rhmi_onHmiEvent(2, "", 19, 1, mapOf(4 to false))
+		client.rhmi_onHmiEvent(1, "", 132, 1, mapOf(4 to false))
+		assertEquals(0, dismissed)
+		focus(false)
+		focus(false)
+		assertEquals(1, dismissed)
+		focus(true)
+		app.disconnect()
+		focus(false)
+		app.disconnect()
+		assertEquals(2, dismissed)
+	}
+
+	@Test fun detachedControlsCannotDismissAnotherMenu() {
+		focus(true)
+		app.setMapControls({}, {}, { fail("Detached menu") })
+		app.clearMapControls()
+		focus(false)
+		app.disconnect()
+	}
 }

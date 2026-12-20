@@ -60,12 +60,18 @@ class NavigationPageFragment: Fragment() {
 	}
 
 	private fun bindLiveMap(root: View) {
-		if (Build.VERSION.SDK_INT < 34) return
-		val manager = requireContext().getSystemService(MediaProjectionManager::class.java) ?: return
-		root.findViewById<View>(R.id.liveMapPanel).visibility = View.VISIBLE
-		val button = root.findViewById<Button>(R.id.liveMap)
+		val manager = if (Build.VERSION.SDK_INT >= 34) requireContext().getSystemService(MediaProjectionManager::class.java) else null
+		val waiting = root.findViewById<View>(R.id.navigationWaiting)
+		val display = MapFrames.output.asLiveData()
+		fun updateWaiting() {
+			val output = display.value ?: return
+			val show = NavigationHub.showWaiting(output, viewModel.isConnected.value == true, manager != null)
+			waiting.visibility = if (show) View.VISIBLE else View.GONE
+		}
+		viewModel.isConnected.observe(viewLifecycleOwner) { updateWaiting() }
 		val car = root.findViewById<TextView>(R.id.liveMapOutput)
-		MapFrames.output.asLiveData().observe(viewLifecycleOwner) { output ->
+		display.observe(viewLifecycleOwner) { output ->
+			updateWaiting()
 			car.setText(when (output) {
 				MapOutput.OFFLINE -> R.string.live_map_connect
 				MapOutput.CLOSED -> R.string.live_map_open_car
@@ -73,6 +79,10 @@ class NavigationPageFragment: Fragment() {
 				MapOutput.ERROR -> R.string.live_map_write_error
 			})
 		}
+		if (Build.VERSION.SDK_INT < 34 || manager == null) return
+		root.findViewById<View>(R.id.liveMapPanel).visibility = View.VISIBLE
+		val button = root.findViewById<Button>(R.id.liveMap)
+		val optional = root.findViewById<TextView>(R.id.liveMapOptional)
 		val capture = root.findViewById<TextView>(R.id.liveMapCapture)
 		MapProjectionService.captureStatus.observe(viewLifecycleOwner) { status ->
 			capture.visibility = if (status == CaptureStatus.OFF) View.GONE else View.VISIBLE
@@ -86,6 +96,7 @@ class NavigationPageFragment: Fragment() {
 			}
 		}
 		MapProjectionService.active.observe(viewLifecycleOwner) { sharing ->
+			optional.visibility = if (sharing) View.GONE else View.VISIBLE
 			button.setText(if (sharing) R.string.live_map_stop else R.string.live_map_action)
 		}
 		button.setOnClickListener {
@@ -165,9 +176,10 @@ class NavigationPageFragment: Fragment() {
 			}
 			Toast.makeText(requireContext(), R.string.drive_maps_missing, Toast.LENGTH_LONG).show()
 		}
-		fun phoneDestination() = selectedResult?.location?.let { "${it.latitude},${it.longitude}" }
-				?: autocomplete.text.toString()
-		binding.root.findViewById<View>(R.id.openRoad).setOnClickListener {
+		fun phoneDestination() = NavigationHub.destination(autocomplete.text.toString(), selectedResult)
+		val openRoad = binding.root.findViewById<View>(R.id.openRoad)
+		openRoad.setOnClickListener {
+			autocomplete.dismissDropDown()
 			startActivity(Intent(requireContext(), RoadActivity::class.java).putExtra("destination", phoneDestination()))
 		}
 		binding.root.findViewById<View>(R.id.startPhoneMaps).setOnClickListener {
@@ -208,7 +220,7 @@ class NavigationPageFragment: Fragment() {
 			val submit = if (event == null) actionId == EditorInfo.IME_ACTION_SEARCH
 			else event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN &&
 					event.repeatCount == 0 && event.hasNoModifiers()
-			if (submit) startCarNavigation()
+			if (submit) openRoad.performClick()
 			submit
 		}
 		// when NavController updates the query with the full result address

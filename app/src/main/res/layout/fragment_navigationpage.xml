@@ -18,21 +18,66 @@
         android:paddingTop="@dimen/default_margin"
         android:animateLayoutChanges="true">
 
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:labelFor="@+id/txtNavigationAddress"
+            android:textStyle="bold"
+            android:textSize="20sp"
+            android:text="@string/nav_hub_destination" />
+        <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+            <AutoCompleteTextView
+                android:id="@+id/txtNavigationAddress"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:paddingEnd="24dp"
+                android:hint="@string/road_target"
+                android:inputType="text"
+                android:imeOptions="actionSearch"
+                android:text="@={viewModel.query}"/>
+            <ProgressBar
+                style="?android:attr/progressBarStyleSmall"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="end|center_vertical"
+                android:visibility="@{viewModel.isSearching() ? View.VISIBLE : View.INVISIBLE}"
+                android:indeterminate="true" />
+        </FrameLayout>
         <Button
-            android:id="@+id/openRoad"
+            android:id="@+id/openRoad" android:backgroundTint="#006658" android:textColor="#FFFFFF" android:textAllCaps="false"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="54dp"
-            android:layout_marginBottom="12dp"
-            android:text="@string/road_open" />
+            android:textStyle="bold"
+            android:text="@string/nav_hub_open" />
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="@dimen/pane_vertical_margin"
-            android:text="@string/lbl_navigationpage_address" />
+            android:text="@string/nav_hub_review" />
+
+        <LinearLayout android:id="@+id/liveMapPanel" android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone"
+            android:layout_marginBottom="@dimen/pane_vertical_margin">
+            <View style="@style/Divider" android:layout_marginBottom="@dimen/pane_vertical_margin" />
+            <TextView android:id="@+id/liveMapOutput" android:textStyle="bold"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <TextView android:id="@+id/liveMapCapture" android:visibility="gone"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <TextView android:id="@+id/liveMapOptional" android:text="@string/nav_hub_optional"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <Button android:id="@+id/liveMap" android:text="@string/live_map_action"
+                style="?android:attr/borderlessButtonStyle" android:minHeight="48dp"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <TextView android:text="@string/live_map_tip"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+        </LinearLayout>
 
         <View style="@style/Divider"
             android:layout_marginBottom="@dimen/pane_vertical_margin"/>
+        <TextView android:text="@string/nav_hub_other" android:textStyle="bold"
+            android:layout_width="match_parent" android:layout_height="wrap_content" />
 
         <LinearLayout
             android:orientation="vertical" android:layout_width="match_parent"
@@ -60,49 +105,24 @@
                 android:visibility="@{viewModel.isCarNaviNotSupported()}"
                 android:text="@string/txt_capabilities_navi_no" />
 
-            <LinearLayout
-                android:orientation="horizontal"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content">
-                <FrameLayout
-                    android:orientation="horizontal"
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginEnd="8dp">
-                    <AutoCompleteTextView
-                        android:id="@+id/txtNavigationAddress"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:minHeight="48dp"
-                        android:paddingEnd="24dp"
-                        android:inputType="text"
-                        android:imeOptions="actionSearch"
-                        android:text="@={viewModel.query}"/>
-                    <ProgressBar
-                        style="?android:attr/progressBarStyleSmall"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_gravity="end|center_vertical"
-                        android:visibility="@{viewModel.isSearching() ? View.VISIBLE : View.INVISIBLE}"
-                        android:indeterminate="true"
-                        android:max="100" />
-                </FrameLayout>
-
-                <ImageButton
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_weight="0"
-                    android:drawablePadding="8dp"
-                    android:contentDescription="@string/btn_search"
-                    app:tint="?android:attr/textColorSecondary"
-                    android:src="@drawable/ic_search_black_24dp"
-                    android:id="@+id/startCarNavigation"
-                    android:enabled="@{viewModel.isConnected()}"/>
-
-            </LinearLayout>
-
             <Button
+                android:id="@+id/startCarNavigation"
+                style="?android:attr/borderlessButtonStyle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/nav_hub_car"
+                android:enabled="@{viewModel.isConnected()}"/>
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@{viewModel.searchStatus}" />
+        </LinearLayout>
+
+        <LinearLayout android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button
+                style="?android:attr/borderlessButtonStyle"
                 android:id="@+id/startPhoneMaps"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -112,61 +132,40 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal">
-                <Button
-                    android:id="@+id/startWaze"
-                    android:layout_width="0dp"
-                    android:layout_weight="1"
-                    android:layout_height="wrap_content"
-                    android:minHeight="48dp"
-                    android:text="@string/drive_start_waze" />
-                <Button
-                    android:id="@+id/startFlitsmeister"
-                    android:layout_width="0dp"
-                    android:layout_weight="1"
-                    android:layout_height="wrap_content"
-                    android:minHeight="48dp"
-                    android:text="@string/drive_start_flitsmeister" />
+                <Button android:id="@+id/startWaze" android:text="@string/drive_start_waze"
+                    style="?android:attr/borderlessButtonStyle" android:minHeight="48dp"
+                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
+                <Button android:id="@+id/startFlitsmeister" android:text="@string/drive_start_flitsmeister"
+                    style="?android:attr/borderlessButtonStyle" android:minHeight="48dp"
+                    android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
             </LinearLayout>
             <LinearLayout
                 android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:orientation="horizontal">
                 <Button android:id="@+id/startHere" android:text="@string/drive_here"
+                    style="?android:attr/borderlessButtonStyle" android:minHeight="48dp"
                     android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
                 <Button android:id="@+id/startOsmAnd" android:text="@string/drive_osmand"
+                    style="?android:attr/borderlessButtonStyle" android:minHeight="48dp"
                     android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" />
             </LinearLayout>
             <Button android:id="@+id/startOpenStreetMap" android:text="@string/drive_openstreetmap"
+                style="?android:attr/borderlessButtonStyle" android:minHeight="48dp"
                 android:layout_width="match_parent" android:layout_height="wrap_content" />
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/drive_maps_hint" />
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="@dimen/pane_vertical_margin"
-                android:text="@{viewModel.searchStatus}" />
+                android:text="@string/drive_maps_hint" />
         </LinearLayout>
 
-        <LinearLayout android:id="@+id/liveMapPanel" android:orientation="vertical"
-            android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone"
-            android:layout_marginBottom="@dimen/pane_vertical_margin">
-            <View style="@style/Divider" />
-            <Button android:id="@+id/liveMap" android:text="@string/live_map_action"
-                android:layout_width="match_parent" android:layout_height="wrap_content" />
-            <TextView android:id="@+id/liveMapOutput" android:textStyle="bold"
-                android:layout_width="match_parent" android:layout_height="wrap_content" />
-            <TextView android:id="@+id/liveMapCapture" android:visibility="gone"
-                android:layout_width="match_parent" android:layout_height="wrap_content" />
-            <TextView android:text="@string/live_map_tip"
-                android:layout_width="match_parent" android:layout_height="wrap_content" />
-        </LinearLayout>
         <TextView
+            android:id="@+id/navigationWaiting"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="@dimen/pane_vertical_margin"
             android:text="@string/connectionStatusWaiting"
-            android:visibility="@{!viewModel.isConnected()}"/>
+            android:visibility="gone"/>
 
         <LinearLayout
             android:orientation="vertical"

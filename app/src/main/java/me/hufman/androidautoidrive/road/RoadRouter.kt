@@ -21,7 +21,17 @@ object RoadRouter {
 	private var lastRequest: Long? = null
 
 	suspend fun route(start: RoutePoint, end: RoutePoint, baseUrl: String): RoadTrip = withContext(Dispatchers.IO) {
-		val url = requestUrl(start, end, baseUrl)
+		parse(request(requestUrl(start, end, baseUrl)), start, end)
+	}
+
+	suspend fun routes(start: RoutePoint, end: RoutePoint, baseUrl: String): List<RoadTrip> = withContext(Dispatchers.IO) {
+		parseRoutes(request(alternativesUrl(start, end, baseUrl)), start, end)
+	}
+
+	internal fun alternativesUrl(start: RoutePoint, end: RoutePoint, baseUrl: String): URL =
+			URL("${requestUrl(start, end, baseUrl)}&alternatives=true")
+
+	private suspend fun request(url: URL): String = coroutineScope {
 		val json = gate.withLock {
 			lastRequest?.let {
 				val remaining = 1_000_000_000L - (System.nanoTime() - it)
@@ -37,7 +47,7 @@ object RoadRouter {
 			}
 		}
 		ensureActive()
-		parse(json, start, end)
+		json
 	}
 
 	internal fun requestUrl(start: RoutePoint, end: RoutePoint, baseUrl: String): URL {
@@ -80,24 +90,40 @@ object RoadRouter {
 		}
 	}
 
-	internal fun parse(json: String, start: RoutePoint, end: RoutePoint): RoadTrip = parse(json).also {
-		require(start.valid() && end.valid() && distance(start, it.path.first()) <= MAX_SNAP &&
-				distance(end, it.path.last()) <= MAX_SNAP)
+	internal fun parse(json: String, start: RoutePoint, end: RoutePoint): RoadTrip =
+			parse(json).also { it.checkEndpoints(start, end) }
+
+	internal fun parseRoutes(json: String, start: RoutePoint, end: RoutePoint): List<RoadTrip> =
+			decode(json, alternatives = true).onEach { it.checkEndpoints(start, end) }
+
+	private fun RoadTrip.checkEndpoints(start: RoutePoint, end: RoutePoint) {
+		require(start.valid() && end.valid() && distance(start, path.first()) <= MAX_SNAP &&
+				distance(end, path.last()) <= MAX_SNAP)
 	}
 
-	fun parse(json: String): RoadTrip {
+	fun parse(json: String): RoadTrip = decode(json, alternatives = false).single()
+
+	private fun decode(json: String, alternatives: Boolean): List<RoadTrip> {
 		require(json.length <= MAX_BYTES && json.toByteArray().size <= MAX_BYTES)
 		try {
 			return JsonReader(json.reader()).use { reader ->
 				var ok = false
-				var trip: RoadTrip? = null
+				val trips = ArrayList<RoadTrip>(3)
 				var waypoints: Pair<RoutePoint, RoutePoint>? = null
 				reader.fields { key ->
 					when (key) {
 						"code" -> ok = text() == "Ok"
 						"routes" -> {
 							beginArray()
-							trip = readRoute()
+							trips.add(readRoute())
+							if (alternatives) {
+								val paths = hashSetOf(trips.first().geometryKey())
+								while (hasNext() && trips.size < 3) {
+									val trip = readRoute()
+									if (paths.add(trip.geometryKey())) trips.add(trip)
+								}
+								while (hasNext()) skipValue()
+							}
 							endArray()
 						}
 						"waypoints" -> {
@@ -108,12 +134,11 @@ object RoadRouter {
 						else -> skipValue()
 					}
 				}
-				require(ok && reader.peek() == JsonToken.END_DOCUMENT)
-				val result = requireNotNull(trip)
+				require(ok && trips.isNotEmpty() && reader.peek() == JsonToken.END_DOCUMENT)
 				waypoints?.let { (a, b) ->
-					require(distance(a, result.path.first()) <= 2 && distance(b, result.path.last()) <= 2)
+					for (trip in trips) require(distance(a, trip.path.first()) <= 2 && distance(b, trip.path.last()) <= 2)
 				}
-				result
+				trips
 			}
 		} catch (_: Exception) {
 			throw IllegalArgumentException("Invalid routing response")
@@ -156,6 +181,9 @@ object RoadRouter {
 		}
 	}
 
+	// Flattened legs can repeat the point shared by two steps.
+	private fun RoadTrip.geometryKey() = path.filterIndexed { i, point -> i == 0 || point != path[i - 1] }
+
 	private class Step {
 		val path = ArrayList<RoutePoint>()
 		var meters = Double.NaN
@@ -166,6 +194,65 @@ object RoadRouter {
 		var ref = ""
 		var exit: Int? = null
 		var location: RoutePoint? = null
+		var junction: RoutePoint? = null
+		var lanes: List<Boolean> = emptyList()
+	}
+
+	// OSRM puts the maneuver first. Never borrow lanes from a later crossing on the same road.
+	private fun JsonReader.intersections(step: Step) {
+		if (peek() != JsonToken.BEGIN_ARRAY) return skipValue()
+		beginArray()
+		var count = 0
+		while (hasNext()) {
+			if (++count > 128 || peek() != JsonToken.BEGIN_OBJECT) {
+				step.lanes = emptyList()
+				skipValue()
+				continue
+			}
+			var location: RoutePoint? = null
+			fields {
+				when {
+					it == "location" && peek() == JsonToken.BEGIN_ARRAY -> location = optionalJunction()
+					it == "lanes" && count == 1 && peek() == JsonToken.BEGIN_ARRAY -> step.lanes = lanes()
+					else -> skipValue()
+				}
+			}
+			if (count == 1) step.junction = location
+			else if (location == null || location == step.junction) step.lanes = emptyList()
+		}
+		endArray()
+	}
+
+	private fun JsonReader.optionalJunction(): RoutePoint? {
+		beginArray()
+		val lon = if (peek() == JsonToken.NUMBER) nextString().toDoubleOrNull() else null
+		val lat = if (peek() == JsonToken.NUMBER) nextString().toDoubleOrNull() else null
+		val complete = !hasNext()
+		while (hasNext()) skipValue()
+		endArray()
+		return if (lon != null && lat != null && complete) RoutePoint(lat, lon).takeIf { it.valid() } else null
+	}
+
+	private fun JsonReader.lanes(): List<Boolean> {
+		val row = ArrayList<Boolean>()
+		var complete = true
+		beginArray()
+		while (hasNext()) {
+			if (!complete || row.size >= 16 || peek() != JsonToken.BEGIN_OBJECT) {
+				complete = false
+				skipValue()
+				continue
+			}
+			var valid: Boolean? = null
+			fields {
+				if (it == "valid" && peek() == JsonToken.BOOLEAN) valid = nextBoolean() else skipValue()
+			}
+			// Dropping just one invalid entry would shift the positions of the other lanes.
+			complete = valid != null
+			row.add(valid == true)
+		}
+		endArray()
+		return if (complete && true in row) row else emptyList()
 	}
 
 	private fun JsonReader.steps(): RoadTrip {
@@ -204,8 +291,9 @@ object RoadRouter {
 			}
 			// A step describes travel AFTER its maneuver. Keep travel until the next real maneuver.
 			if (previous != null) {
+				val lanes = if (!arrived && step.location != null && step.location == step.junction) step.lanes else emptyList()
 				legs.add(RoadLeg(previous.path, previous.meters, previous.seconds, step.kind,
-						step.modifier, step.name.ifBlank { step.ref }, step.exit))
+						step.modifier, step.name.ifBlank { step.ref }, step.exit, lanes))
 			}
 			pending = step
 		}
@@ -222,6 +310,7 @@ object RoadRouter {
 				"duration" -> step.seconds = number()
 				"name" -> step.name = text()
 				"ref" -> step.ref = text()
+				"intersections" -> intersections(step)
 				"maneuver" -> fields {
 					when (it) {
 						"location" -> step.location = point()

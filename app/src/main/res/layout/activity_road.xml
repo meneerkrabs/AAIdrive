@@ -10,32 +10,89 @@
         <ImageView android:id="@+id/roadImage" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:layout_marginTop="12dp" android:adjustViewBounds="true" android:visibility="gone"
             android:contentDescription="@string/road_map" />
+        <TextView android:id="@+id/roadTraffic" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:visibility="gone" android:textSize="16sp" android:paddingTop="8dp" />
+        <LinearLayout android:id="@+id/roadControls" android:orientation="horizontal" android:visibility="gone"
+            android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button android:textAllCaps="false" android:id="@+id/roadRepeat" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:minHeight="52dp" android:text="@string/road_repeat" />
+            <Button android:textAllCaps="false" android:id="@+id/roadStop" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:minHeight="52dp" android:text="@string/road_stop" android:textStyle="bold" android:backgroundTint="#9E263D" android:textColor="#FFFFFF" />
+        </LinearLayout>
+        <Button android:textAllCaps="false" android:id="@+id/roadRoutes" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:minHeight="48dp" android:visibility="gone" />
         <LinearLayout android:id="@+id/roadSetup" android:orientation="vertical"
             android:layout_width="match_parent" android:layout_height="wrap_content">
             <EditText android:id="@+id/roadTarget" android:layout_width="match_parent" android:layout_height="wrap_content"
                 android:minHeight="54dp" android:hint="@string/road_target" android:imeOptions="actionSearch"
-                android:importantForAutofill="no" android:maxLength="240" android:inputType="textPostalAddress" android:maxLines="2" />
-            <Button android:id="@+id/roadSpeak" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:minHeight="48dp" android:text="@string/road_speak" />
-            <Button android:id="@+id/roadStart" android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:minHeight="52dp" android:text="@string/road_start" />
-            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:layout_marginVertical="10dp" android:text="@string/road_privacy" />
+                android:importantForAutofill="no" android:maxLength="240" android:inputType="textPostalAddress|textNoSuggestions" android:maxLines="2" />
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal">
+                <Button android:textAllCaps="false" android:id="@+id/roadSpeak" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                    android:minHeight="52dp" android:text="@string/road_speak" />
+                <Button android:textAllCaps="false" android:id="@+id/roadStart" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+                    android:minHeight="52dp" android:text="@string/road_start" android:textStyle="bold"
+                    android:backgroundTint="#006658" android:textColor="#FFFFFF" />
+            </LinearLayout>
+            <TextView android:id="@+id/roadFeedback" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:visibility="gone" android:accessibilityLiveRegion="polite" />
+            <LinearLayout android:id="@+id/roadResults" android:orientation="vertical"
+                android:layout_width="match_parent" android:layout_height="wrap_content" />
+            <Button android:textAllCaps="false" android:id="@+id/roadCancelEdit" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:minHeight="48dp" android:text="@android:string/cancel" android:visibility="gone" />
+            <LinearLayout android:id="@+id/roadShortcuts" android:orientation="horizontal"
+                android:layout_width="match_parent" android:layout_height="wrap_content">
+                <Button android:textAllCaps="false" android:id="@+id/roadHome" android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/road_home" />
+                <Button android:textAllCaps="false" android:id="@+id/roadWork" android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/road_work" />
+            </LinearLayout>
+            <Button android:textAllCaps="false" android:id="@+id/roadExplore" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:minHeight="52dp" android:text="@string/road_explore" />
+            <LinearLayout android:id="@+id/roadHistory" android:orientation="vertical" android:visibility="gone"
+                android:layout_width="match_parent" android:layout_height="wrap_content">
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:paddingTop="12dp" android:textStyle="bold" android:text="@string/road_recent" />
+                <LinearLayout android:id="@+id/roadRecent" android:orientation="vertical"
+                    android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <Button android:textAllCaps="false" android:id="@+id/roadClearRecent" style="?android:attr/buttonBarButtonStyle"
+                    android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:minHeight="48dp" android:text="@string/road_clear_recent" />
+            </LinearLayout>
         </LinearLayout>
         <androidx.appcompat.widget.SwitchCompat android:id="@+id/roadVoice" android:layout_width="match_parent"
             android:layout_height="wrap_content" android:minHeight="52dp" android:text="@string/road_voice" />
         <TextView android:id="@+id/roadVoiceWarning" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:text="@string/road_missing_voice" android:visibility="gone" />
-        <LinearLayout android:id="@+id/roadControls" android:orientation="horizontal" android:visibility="gone"
+        <androidx.appcompat.widget.SwitchCompat android:id="@+id/roadCourse" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="52dp" android:visibility="gone" android:text="@string/road_course" />
+        <LinearLayout android:id="@+id/roadMusic" android:orientation="vertical" android:visibility="gone"
             android:layout_width="match_parent" android:layout_height="wrap_content">
-            <Button style="?android:attr/buttonBarButtonStyle" android:id="@+id/roadRepeat" android:layout_width="0dp" android:layout_weight="1"
-                android:layout_height="wrap_content" android:minHeight="52dp" android:text="@string/road_repeat" />
-            <Button style="?android:attr/buttonBarButtonStyle" android:id="@+id/roadStop" android:layout_width="0dp" android:layout_weight="1"
-                android:layout_height="wrap_content" android:minHeight="52dp" android:text="@string/road_stop" />
+            <TextView android:id="@+id/roadTrack" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:textStyle="bold" android:maxLines="2" android:ellipsize="end" />
+            <LinearLayout android:orientation="horizontal" android:layout_width="match_parent" android:layout_height="wrap_content">
+                <Button android:textAllCaps="false" android:id="@+id/roadPrevious" android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/road_previous" />
+                <Button android:textAllCaps="false" android:id="@+id/roadPlay" android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="wrap_content" android:minHeight="48dp" />
+                <Button android:textAllCaps="false" android:id="@+id/roadNext" android:layout_width="0dp" android:layout_weight="1"
+                    android:layout_height="wrap_content" android:minHeight="48dp" android:text="@string/road_next" />
+            </LinearLayout>
         </LinearLayout>
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingTop="12dp" android:text="@string/road_car_help" android:textStyle="bold" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingTop="8dp" android:text="@string/road_traffic_help" />
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingTop="8dp" android:text="@string/road_privacy" android:textSize="13sp" />
+        <androidx.appcompat.widget.SwitchCompat android:id="@+id/roadAutoMap"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:minHeight="54dp"
+            android:paddingTop="12dp" android:paddingBottom="12dp" android:text="@string/road_auto_map" />
+        <Button android:textAllCaps="false" android:id="@+id/roadClearPlaces" style="?android:attr/buttonBarButtonStyle"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone"
+            android:minHeight="48dp" android:text="@string/road_clear_places" />
         <TextView android:id="@+id/roadCredits" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:paddingVertical="12dp" android:text="@string/road_credits" android:textSize="13sp" />
-        <Button android:id="@+id/roadBack" android:layout_width="match_parent" android:layout_height="wrap_content"
+        <Button android:textAllCaps="false" android:id="@+id/roadBack" android:layout_width="match_parent" android:layout_height="wrap_content"
             android:text="@string/road_close" android:minHeight="48dp" />
     </LinearLayout>
 </ScrollView>

@@ -35,7 +35,7 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 	private val focus: FocusTriggerController
 	private val handle: Int
 	private val input: RHMIComponent.List
-	private class Controls(val zoom: (Int) -> Unit, val repeatTurn: () -> Unit)
+	private class Controls(val zoom: (Int) -> Unit, val repeatTurn: () -> Unit, val onFocusLost: () -> Unit)
 	private var controls: Controls? = null
 	private var inputReady = false
 	private var initialSelection = true
@@ -83,15 +83,17 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 				action?.asRAAction()?.let { ra -> connection.rhmi_addActionEventHandler(handle, IDENT, ra.id) }
 			}
 			state.focusCallback = FocusCallback { focused ->
-				synchronized(connection) {
+				val dismiss = synchronized(connection) {
 					// Losing focus must not discard an in-flight privacy clear. The active
 					// check still rejects ordinary frames. Regaining focus starts a new render.
 					active = focused && !disconnected
-					val gainedFocus = active && !stateFocused
+					val wasFocused = stateFocused
 					stateFocused = active
-					if (gainedFocus && controls != null) centerInput(initial = true)
+					if (active && !wasFocused && controls != null) centerInput(initial = true)
 					if (active) generation.incrementAndGet()
+					if (wasFocused && !active) controls?.onFocusLost else null
 				}
+				dismiss?.invoke()
 				if (focused) refresh()
 			}
 			// Match MapApp's wildcard subscription; only accept our own state below.
@@ -112,7 +114,10 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 	}
 
 	/** Callbacks run on the RHMI listener thread. Clockwise is +1. */
-	fun setMapControls(zoom: (Int) -> Unit, repeatTurn: () -> Unit) {
+	fun setMapControls(zoom: (Int) -> Unit, repeatTurn: () -> Unit) =
+			setMapControls(zoom, repeatTurn) {}
+
+	internal fun setMapControls(zoom: (Int) -> Unit, repeatTurn: () -> Unit, onFocusLost: () -> Unit) {
 		synchronized(connection) {
 			if (disconnected) return
 			try {
@@ -132,7 +137,7 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 				}
 				val attaching = controls == null
 				if (attaching) input.setVisible(true)
-				controls = Controls(zoom, repeatTurn)
+				controls = Controls(zoom, repeatTurn, onFocusLost)
 				if (attaching && stateFocused) centerInput(initial = true)
 			} catch (_: Exception) {
 				Log.w("GuidanceApp", "Could not enable map controls")
@@ -218,17 +223,20 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 	}
 
 	fun disconnect() {
-		synchronized(connection) {
+		val dismiss = synchronized(connection) {
 			if (disconnected) return
+			val callback = if (stateFocused) controls?.onFocusLost else null
 			disconnected = true
 			controls = null
 			stateFocused = false
 			active = false
+			callback
 		}
 		try {
 			IDriveConnection.disconnectEtchConnection(connection)
 		} catch (_: java.io.IOError) {
 		} catch (_: Exception) {}
+		dismiss?.invoke()
 	}
 
 	private inner class Listener: BaseBMWRemotingClient() {

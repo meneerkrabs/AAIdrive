@@ -1,0 +1,8 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="nav_hub_destination">Where to?</string>
+    <string name="nav_hub_open">Open AAIdrive navigation</string>
+    <string name="nav_hub_review">Review your destination or choose a favorite before starting the route.</string>
+    <string name="nav_hub_optional">Map sharing is optional. AAIdrive navigation works without screen sharing.</string>
+    <string name="nav_hub_other">Other navigation options</string>
+    <string name="nav_hub_car">Start navigation in the car</string>
+</resources>

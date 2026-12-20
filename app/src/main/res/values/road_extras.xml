@@ -1,0 +1,25 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="road_explore">Follow my position without a route</string>
+    <string name="road_following">Following your position</string>
+    <string name="road_end_map">Stop map</string>
+    <string name="road_home">Home</string>
+    <string name="road_work">Work</string>
+    <string name="road_set_place">Set %1$s</string>
+    <string name="road_edit_place">Edit %1$s</string>
+    <string name="road_save_place">Save as %1$s</string>
+    <string name="road_recent">Recent destinations</string>
+    <string name="road_clear_recent">Clear recent destinations</string>
+    <string name="road_clear_places">Delete Home, Work and recent destinations</string>
+    <string name="road_delete">Delete</string>
+    <string name="road_storage_error">Could not update saved places. Try again.</string>
+    <string name="road_manual">Use the buttons to confirm or cancel.</string>
+    <string name="road_course">Travel direction up</string>
+    <string name="road_routes">Choose route</string>
+    <string name="road_previous">Previous</string>
+    <string name="road_next">Next</string>
+    <string name="road_play">Play</string>
+    <string name="road_pause">Pause</string>
+    <string name="road_spotify">Spotify · %1$s</string>
+    <string name="road_car_help">Open Live map in iDrive. Turn to zoom, press for the menu. No screen sharing.</string>
+    <string name="road_traffic_help">Nearby NDW reports in the Netherlands are advisory only. Traffic does not change the route or estimated arrival time automatically.</string>
+</resources>

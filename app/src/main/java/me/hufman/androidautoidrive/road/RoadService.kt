@@ -2,7 +2,6 @@ package me.hufman.androidautoidrive.road
 
 import android.Manifest
 import android.app.*
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,9 +9,6 @@ import android.graphics.Bitmap
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.media.MediaMetadata
-import android.media.session.MediaSessionManager
-import android.media.session.PlaybackState
 import android.os.*
 import android.text.format.DateFormat
 import androidx.core.app.NotificationCompat
@@ -22,8 +18,8 @@ import kotlinx.coroutines.*
 import me.hufman.androidautoidrive.R
 import me.hufman.androidautoidrive.drive.RoutePoint
 import me.hufman.androidautoidrive.maps.LatLong
-import me.hufman.androidautoidrive.notifications.NotificationListenerServiceImpl
 import me.hufman.androidautoidrive.projection.MapFrames
+import me.hufman.androidautoidrive.carapp.guidance.canReplayMap
 import me.hufman.androidautoidrive.projection.MapProjectionService
 import me.hufman.androidautoidrive.utils.TimeUtils
 import java.util.Date
@@ -31,7 +27,10 @@ import java.util.Locale
 import kotlin.math.ceil
 
 internal data class RoadUi(val running: Boolean = false, val message: String = "",
-                           val frame: Bitmap? = null, val voiceError: Boolean = false)
+                           val frame: Bitmap? = null, val voiceError: Boolean = false,
+                           val exploring: Boolean = false, val alternatives: List<String> = emptyList(),
+                           val choice: Int = 0, val voiceOn: Boolean = true, val courseUp: Boolean = true,
+                           val traffic: String = "", val nowPlaying: String = "", val playing: Boolean = false)
 
 /** A user-started location session. The phone and the head unit consume one rendered frame. */
 class RoadService : Service(), LocationListener {
@@ -45,19 +44,34 @@ class RoadService : Service(), LocationListener {
         fun voiceEnabled(context: Context) = context.getSharedPreferences(CHANNEL, MODE_PRIVATE).getBoolean("voice", true)
         fun setVoice(context: Context, enabled: Boolean) {
             context.getSharedPreferences(CHANNEL, MODE_PRIVATE).edit().putBoolean("voice", enabled).apply()
-            owner?.configureVoice(enabled)
+            owner?.apply { if (state.value?.voiceOn != enabled) configureVoice(enabled) }
         }
         private fun post(action: RoadService.() -> Unit) {
             val current = owner ?: return
-            current.handler.post { if (current === owner) current.action() }
+            val revision = current.session.revision
+            current.handler.post {
+                if (current === owner && current.session.revision == revision) current.action()
+            }
         }
-        fun zoom(delta: Int) = post {
-            offset = (offset + delta).coerceIn(-4, 3)
-            view?.let { show(it.trip, it.fix, it.progress) }
-        }
-        fun repeatTurn() = post { view?.let { if (RoadPolicy.fresh(it.fix, now())) speech?.repeat(it) } }
+        fun zoom(delta: Int) = post { adjustZoom(delta) }
+        fun repeatTurn() = post { repeatInstruction() }
+        fun navigate(point: RoutePoint) = post { confirmDestination(point) }
+        fun selectRoute(index: Int) = post { choose(index) }
+        fun toggleCourse() = post { changeCourse() }
+        fun musicPlay(play: Boolean) = post { music?.setPlaying(play) }
+        fun musicNext() = post { music?.next() }
+        fun musicPrevious() = post { music?.previous() }
+        fun turn(delta: Int) = post { control(delta) }
+        fun click() = post { control(null) }
+        fun hideMenu() = post { closeMenu(); redraw() }
         fun replay(session: String?) = post {
-            if (session != null) MapFrames.send(session, state.value?.frame)
+            if (session == null || session != MapFrames.owner) return@post
+            if (canReplayMap(session, MapFrames.owner, menuFrame || menu.labels.isNotEmpty())) {
+                MapFrames.send(session, state.value?.frame)
+            } else {
+                closeMenu()
+                redraw()
+            }
         }
     }
 
@@ -65,9 +79,18 @@ class RoadService : Service(), LocationListener {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val dutch = Locale.getDefault().language == "nl"
     private val locations by lazy { getSystemService(LocationManager::class.java) }
-    private lateinit var destination: RoutePoint
+    private lateinit var session: RoadSession
+    private val menu = RoadMenu(dutch)
+    private val places by lazy { RoadPlaces(this) }
+    private var music: RoadMusic? = null
+    private var trafficJob: Job? = null
+    private var choices = emptyList<RoadTrip>()
+    private var selection: Job? = null
+    private val emptyTrip = RoadTrip(emptyList())
     private var speech: RoadSpeech? = null
     private var renderer: RoadRenderer? = null
+    private var menuFrame = false
+    private var menuOwner: String? = null
     private var tracker: RoadTracker? = null
     private var view: RoadView? = null
     private var latest: RoadFix? = null
@@ -76,8 +99,6 @@ class RoadService : Service(), LocationListener {
     private var stale = false
     private var retry = false
     private var arrived = false
-    private var lastSong = ""
-    private var songCheck = 0L
     private var started = 0L
     private fun now() = SystemClock.elapsedRealtime()
     private fun update(change: RoadUi.() -> RoadUi) { state.value = (state.value ?: RoadUi()).change() }
@@ -85,26 +106,47 @@ class RoadService : Service(), LocationListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null || intent.action == STOP) {
+            release()
             stopSelf()
             return START_NOT_STICKY
         }
         if (active) return START_NOT_STICKY
-        destination = RoutePoint(intent.getDoubleExtra("lat", Double.NaN), intent.getDoubleExtra("lon", Double.NaN))
         try {
-            if (!destination.valid() || flags and (START_FLAG_RETRY or START_FLAG_REDELIVERY) != 0 ||
+            val explore = intent.getBooleanExtra("explore", false)
+            val destination = if (explore) null else RoutePoint(intent.getDoubleExtra("lat", Double.NaN),
+                intent.getDoubleExtra("lon", Double.NaN))
+            if (intent.action != null || destination?.valid() == false || flags and (START_FLAG_RETRY or START_FLAG_REDELIVERY) != 0 ||
                     checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
                 return end(R.string.road_permission)
             }
             if (Build.VERSION.SDK_INT >= 34 && MapProjectionService.active.value == true) return end(R.string.road_busy)
             if (locations?.isProviderEnabled(LocationManager.GPS_PROVIDER) != true) return end(R.string.road_gps_off)
             startNotification()
+            session = RoadSession(destination)
             owner = this
-            state.value = RoadUi(true, getString(R.string.road_gps))
-            configureVoice(voiceEnabled(this))
+            val voice = voiceEnabled(this)
+            state.value = RoadUi(true, getString(R.string.road_gps), exploring = explore, voiceOn = voice)
+            if (!explore) configureVoice(voice)
+            music = RoadMusic(this) { title, isPlaying ->
+                handler.post {
+                    if (owner === this) {
+                        update { copy(nowPlaying = title, playing = isPlaying) }
+                        redraw()
+                    }
+                }
+            }
+            music?.start()
             renderer = RoadRenderer(this) { image ->
-                if (owner === this) {
-                    update { copy(frame = image) }
-                    MapFrames.owner?.let { MapFrames.send(it, image) }
+                if (owner === this && view != null) {
+                    val destination = MapFrames.owner
+                    menuFrame = menu.labels.isNotEmpty()
+                    if (menuFrame && destination != menuOwner) {
+                        closeMenu()
+                        redraw()
+                    } else {
+                        update { copy(frame = image) }
+                        destination?.let { MapFrames.send(it, image) }
+                    }
                 }
             }
             started = now()
@@ -130,11 +172,101 @@ class RoadService : Service(), LocationListener {
             .addAction(R.drawable.ic_notify, getString(R.string.road_stop), stop).build())
     }
 
+    private fun adjustZoom(delta: Int) {
+        offset = (offset + delta.coerceIn(-7, 7)).coerceIn(-4, 3)
+        redraw()
+    }
+
+    private fun repeatInstruction() {
+        view?.let { if (!it.explore && RoadPolicy.fresh(it.fix, now())) speech?.repeat(it) }
+    }
+
+    private fun changeCourse() {
+        update { copy(courseUp = !courseUp) }
+        redraw()
+    }
+
+    private fun savedPlaces(): List<RoadPlace> {
+        fun RoadPlace.alias(name: String) = copy(label = "$name · $label")
+        val favorites = listOfNotNull(places.home()?.alias(if (dutch) "Thuis" else "Home"),
+            places.work()?.alias(if (dutch) "Werk" else "Work"))
+        return favorites + places.recent().filterNot { recent -> favorites.any { it.point == recent.point } }
+    }
+
+    private val timeout = Runnable { closeMenu(); redraw() }
+    private fun closeMenu() {
+        handler.removeCallbacks(timeout)
+        menu.close()
+        menuOwner = null
+        if (menuFrame) update { copy(frame = null) }
+    }
+
+    private fun control(delta: Int?) {
+        if (view == null || arrived) return
+        if (menu.labels.isNotEmpty() && session.menuExpired(now())) closeMenu()
+        if (delta != null) {
+            if (menu.labels.isEmpty()) return adjustZoom(delta)
+            menu.rotate(delta)
+        } else {
+            val ui = state.value ?: return
+            val saved = if (session.exploring && menu.labels.isEmpty()) savedPlaces() else emptyList()
+            if (menu.labels.isEmpty()) menuOwner = MapFrames.owner
+            val command = menu.click(session.exploring, ui.voiceOn, ui.courseUp, ui.nowPlaying.isNotBlank(),
+                ui.playing, ui.alternatives, ui.choice, saved)
+            if (command != null) {
+                closeMenu()
+                when (command.action) {
+                    RoadAction.REPEAT -> repeatInstruction()
+                    RoadAction.VOICE -> setVoice(this, !ui.voiceOn)
+                    RoadAction.COURSE -> changeCourse()
+                    RoadAction.STOP -> { release(); stopSelf(); return }
+                    RoadAction.ALTERNATIVE -> choose(command.index)
+                    RoadAction.PLAY -> music?.setPlaying(true)
+                    RoadAction.PAUSE -> music?.setPlaying(false)
+                    RoadAction.NEXT -> music?.next()
+                    RoadAction.PREVIOUS -> music?.previous()
+                    RoadAction.DESTINATION -> command.place?.let { confirmDestination(it.point) }
+                    RoadAction.EXPLORE -> explore()
+                }
+            }
+        }
+        handler.removeCallbacks(timeout)
+        if (menu.labels.isNotEmpty()) {
+            session.touchMenu(now())
+            handler.postDelayed(timeout, RoadSession.MENU_TIMEOUT)
+        }
+        redraw()
+    }
+
+    private fun confirmDestination(point: RoutePoint) {
+        if (!session.confirm(point)) return
+        closeMenu()
+        view = null
+        update { copy(exploring = false, frame = null, message = getString(R.string.road_gps)) }
+        MapFrames.owner?.let { MapFrames.send(it, null) }
+        configureVoice(voiceEnabled(this))
+        latest?.takeIf { RoadPolicy.fresh(it, now()) }?.let { calculate(it, false) }
+    }
+
+    private fun explore() {
+        if (session.exploring || arrived) return
+        session.explore()
+        request?.cancel()
+        request = null
+        tracker = null
+        view = null
+        clearChoices()
+        stopTraffic()
+        configureVoice(voiceEnabled(this))
+        update { copy(exploring = true) }
+        latest?.let { follow(it) }
+    }
+
     private fun configureVoice(enabled: Boolean) {
         speech?.close()
         speech = null
-        update { copy(voiceError = false) }
-        if (!enabled) return
+        update { copy(voiceError = false, voiceOn = enabled) }
+        if (!enabled || session.exploring) return
         speech = RoadSpeech(this, dutch) {
             if (owner === this) update { copy(voiceError = true) }
         }
@@ -149,10 +281,11 @@ class RoadService : Service(), LocationListener {
                 end(R.string.road_gps_off)
                 return
             }
+            if (fix != null) checkDeparture(fix)
             if (fix != null && !RoadPolicy.fresh(fix, now()) && !stale) {
                 stale = true
                 update { copy(message = getString(R.string.road_stale)) }
-                view?.let { show(it.trip, it.fix, it.progress) }
+                if (session.exploring) follow(fix) else view?.let { show(it.trip, it.fix, it.progress) }
             }
             handler.postDelayed(this, 2000)
         }
@@ -164,8 +297,11 @@ class RoadService : Service(), LocationListener {
             location.elapsedRealtimeNanos / 1_000_000L, location.bearing.toDouble().takeIf { location.hasBearing() },
             location.speed.toDouble().coerceAtLeast(0.0))
         if (!RoadPolicy.fresh(fix, now()) || fix.elapsedMs <= (latest?.elapsedMs ?: -1)) return
+        if (!fix.speed.isFinite() || fix.bearing?.isFinite() == false) return
         latest = fix
         stale = false
+        if (session.exploring) return follow(fix)
+        checkDeparture(fix)
         val current = tracker
         if (current == null) {
             if (request == null) calculate(fix, false)
@@ -173,23 +309,32 @@ class RoadService : Service(), LocationListener {
     }
 
     private fun calculate(start: RoadFix, reroute: Boolean) {
+        val destination = session.destination ?: return
         retry = false
-        if (!reroute) update { copy(message = getString(R.string.road_wait)) }
+        if (!reroute) {
+            session.depart(start)
+            update { copy(message = getString(R.string.road_wait)) }
+        }
         request = scope.launch {
             try {
-                val result = RoadRouter.route(start.point, destination, getString(R.string.road_endpoint))
-                val current = withContext(Dispatchers.Default) { RoadTracker(result) }
+                val result = RoadRouter.routes(start.point, destination, getString(R.string.road_endpoint))
+                val current = withContext(Dispatchers.Default) { RoadTracker(result.first()) }
                 ensureActive()
                 if (owner !== this@RoadService) return@launch
                 request = null
-                speech?.reset()
-                tracker = current
                 val fix = latest ?: return@launch
                 stale = !RoadPolicy.fresh(fix, now())
-                process(current, fix)
+                checkDeparture(fix)
+                session.tripChanged()
+                if (!reroute && session.atDeparture && result.size > 1) {
+                    choices = result
+                    update { copy(alternatives = result.mapIndexed(::describe)) }
+                }
+                activate(current, fix)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
+                ensureActive()
                 if (owner !== this@RoadService) return@launch
                 request = null
                 if (!reroute) end(R.string.road_route_error) else {
@@ -200,20 +345,87 @@ class RoadService : Service(), LocationListener {
         }
     }
 
+    private fun describe(index: Int, trip: RoadTrip): String {
+        val name = if (index == 0) {
+            if (dutch) "Voorkeursroute" else "Suggested route"
+        } else if (dutch) "Alternatief $index" else "Alternative $index"
+        val distance = RoadPhrases.distance(trip.legs.sumOf { it.meters }, dutch)
+        val minutes = ceil(trip.legs.sumOf { it.seconds } / 60).toInt()
+        return "$name · ${getString(R.string.road_estimate, distance, minutes)}"
+    }
+
+    private fun checkDeparture(fix: RoadFix) {
+        session.observe(fix, now())
+        if (!session.atDeparture && choices.isNotEmpty()) clearChoices()
+    }
+
+    private fun clearChoices() {
+        session.leaveDeparture()
+        selection?.cancel()
+        selection = null
+        if (choices.isEmpty()) return
+        closeMenu()
+        choices = emptyList()
+        update { copy(alternatives = emptyList(), choice = 0) }
+        redraw()
+    }
+
+    private fun choose(index: Int) {
+        val trip = choices.getOrNull(index) ?: return
+        selection?.cancel()
+        if (index == session.choice) return
+        selection = scope.launch {
+            val next = withContext(Dispatchers.Default) { RoadTracker(trip) }
+            val fix = latest ?: return@launch
+            if (owner !== this@RoadService || choices.getOrNull(index) !== trip) return@launch
+            if (!session.select(index, choices.size, fix, now())) {
+                checkDeparture(fix)
+                return@launch
+            }
+            selection = null
+            update { copy(choice = index) }
+            activate(next, fix)
+        }
+    }
+
+    private fun activate(current: RoadTracker, fix: RoadFix) {
+        closeMenu()
+        stopTraffic()
+        speech?.reset()
+        tracker = current
+        process(current, fix)
+    }
+
     private fun process(current: RoadTracker, fix: RoadFix) {
         val progress = current.update(fix) ?: return
+        if (progress.offRoute || progress.arrived) {
+            clearChoices()
+            stopTraffic()
+        } else if (!stale) refreshTraffic(current, progress)
         if (!progress.offRoute) {
             request?.cancel()
             request = null
             retry = false
         } else if (progress.reroute && request == null && !stale) calculate(fix, true)
-        show(current.trip, fix, progress)
         if (progress.arrived && !stale) {
+            closeMenu()
             arrived = true
             locations?.removeUpdates(this)
             handler.postDelayed({ end(R.string.road_arrived) }, 12_000)
         }
+        show(current.trip, fix, progress)
     }
+
+    private fun follow(fix: RoadFix) {
+        val alert = if (RoadPolicy.fresh(fix, now())) "" else getString(R.string.road_stale)
+        val text = if (dutch) "Kaart volgen" else "Following GPS"
+        val progress = RoadProgress(0, 0.0, 0.0, 0.0, false, false, false, fix.point)
+        view = RoadView(emptyTrip, fix, progress, text, "", "", "", night(fix), 15.0, alert = alert, explore = true)
+        update { copy(message = alert.ifBlank { text }) }
+        redraw()
+    }
+
+    private fun night(fix: RoadFix) = !TimeUtils.getDayMode(LatLong(fix.point.lat, fix.point.lon))
 
     private fun show(trip: RoadTrip, fix: RoadFix, progress: RoadProgress) {
         val alert = when {
@@ -228,27 +440,48 @@ class RoadService : Service(), LocationListener {
         val eta = DateFormat.getTimeFormat(this).format(Date(System.currentTimeMillis() + (progress.seconds * 1000).toLong()))
         val left = getString(R.string.road_estimate, RoadPhrases.distance(progress.remainingMeters, dutch), ceil(progress.seconds / 60).toInt())
         val distance = RoadPhrases.distance(progress.nextMeters, dutch)
-        val night = !TimeUtils.getDayMode(LatLong(fix.point.lat, fix.point.lon))
-        val value = RoadView(trip, fix, progress, text, distance, eta, left, night,
-            RoadPolicy.zoom(progress.nextMeters, fix.speed, offset), song(), alert)
+        val value = RoadView(trip, fix, progress, text, distance, eta, left, night(fix), 15.0, alert = alert)
         view = value
         update { copy(message = alert.ifBlank { if (progress.arrived) text else getString(R.string.road_status, distance, text) }) }
         speech?.update(value)
-        renderer?.update(value)
+        redraw()
     }
 
-    private fun song(): String {
-        if (now() < songCheck) return lastSong
-        songCheck = now() + 5000
-        lastSong = try {
-            val access = ComponentName(this, NotificationListenerServiceImpl::class.java)
-            val metadata = getSystemService(MediaSessionManager::class.java)?.getActiveSessions(access)?.firstOrNull {
-                it.packageName == "com.spotify.music" && it.playbackState?.state == PlaybackState.STATE_PLAYING
-            }?.metadata
-            listOfNotNull(metadata?.getString(MediaMetadata.METADATA_KEY_TITLE),
-                metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)).joinToString(" · ").take(120)
-        } catch (_: RuntimeException) { "" }
-        return lastSong
+    private fun redraw() {
+        val value = view ?: return
+        val ui = state.value ?: return
+        val meters = if (value.explore) Double.POSITIVE_INFINITY else value.progress.nextMeters
+        renderer?.update(value.copy(zoom = RoadPolicy.zoom(meters, value.fix.speed, offset),
+            nowPlaying = ui.nowPlaying, traffic = ui.traffic, courseUp = ui.courseUp,
+            menu = menu.labels.toList(), selected = menu.selected))
+    }
+
+    private var nextTraffic = 0L
+
+    private fun stopTraffic() {
+        trafficJob?.cancel()
+        trafficJob = null
+        nextTraffic = 0L
+        if (!state.value?.traffic.isNullOrEmpty()) update { copy(traffic = "") }
+    }
+
+    private fun refreshTraffic(current: RoadTracker, progress: RoadProgress) {
+        val point = progress.snapped
+        if (point.lat !in 50.7..53.6 || point.lon !in 3.3..7.3) return stopTraffic()
+        if (now() < nextTraffic || trafficJob?.isActive == true) return
+        nextTraffic = now() + 120_000L
+        trafficJob = scope.launch {
+            val line = try {
+                withContext(Dispatchers.IO) { RoadTraffic.summary(current.trip, progress, dutch) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { "" }
+            ensureActive()
+            if (owner === this@RoadService && tracker === current) {
+                update { copy(traffic = line) }
+                redraw()
+            }
+        }
     }
 
     override fun onProviderDisabled(provider: String) { if (!arrived) end(R.string.road_gps_off) }
@@ -266,8 +499,9 @@ class RoadService : Service(), LocationListener {
     private fun release() {
         if (owner !== this) return
         owner = null
-        handler.removeCallbacksAndMessages(null)
         scope.cancel()
+        music?.close()
+        handler.removeCallbacksAndMessages(null)
         runCatching { locations?.removeUpdates(this) }
         speech?.close()
         renderer?.close()

@@ -20,6 +20,7 @@ class RoadRenderer(context: Context, private val deliver: (Bitmap) -> Unit) {
 	private val handler = Handler(Looper.getMainLooper())
 	private val dutch = androidx.core.os.ConfigurationCompat.getLocales(context.resources.configuration)[0]?.language == "nl"
 	private val buffer = Bitmap.createBitmap(1000, 520, Bitmap.Config.ARGB_8888).apply { setHasAlpha(false) }
+	private val heading = RoadHeading()
 	private var latest: RoadView? = null
 	private var closed = false
 	private var queued = false
@@ -49,12 +50,15 @@ class RoadRenderer(context: Context, private val deliver: (Bitmap) -> Unit) {
 		nextFrame = SystemClock.uptimeMillis() + 200
 		val focus = view.fix.point.takeIf { it.valid() } ?: view.progress.snapped
 		val zoom = view.zoom.takeIf { it.isFinite() }?.coerceIn(2.0, 20.0) ?: 15.0
-		val map = base?.takeIf { it.projection.covers(focus, zoom) }
-		if (map == null || safely { map.draw(buffer, view, focus, dutch) } == null) {
+		val orientation = heading.update(view.fix, view.courseUp)
+		// Keep the last complete map while changing zoom. Its own projection is used for both
+		// the car and the route; refresh() still requests the new scale below.
+		val map = base?.takeIf { it.projection.canDraw(focus) }
+		if (map == null || safely { map.draw(buffer, view, focus, dutch, orientation) } == null) {
 			if (map != null) failed()
 			val fallback = schematic?.takeIf { it.projection.covers(focus, zoom) }
 				?: RoadCanvas(RoadProjection(focus, zoom)).also { schematic = it }
-			fallback.draw(buffer, view, focus, dutch)
+			fallback.draw(buffer, view, focus, dutch, orientation)
 		} else schematic = null
 		deliver(buffer.copy(Bitmap.Config.ARGB_8888, false))
 		if (closed || latest !== view || pending != null || !focus.valid() ||

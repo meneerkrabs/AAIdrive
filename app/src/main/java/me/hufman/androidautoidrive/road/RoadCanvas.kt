@@ -11,9 +11,11 @@ import kotlin.math.*
 private const val PANEL = 400
 private const val MAP_WIDTH = 600
 private const val MAP_HEIGHT = 486
-private const val MARGIN = 300
-internal const val BASE_WIDTH = MAP_WIDTH + 2 * MARGIN
-internal const val BASE_HEIGHT = MAP_HEIGHT + 2 * MARGIN
+// Circumscribe the viewport at every rotation, plus sampling and rounding slack.
+private val MAP_RADIUS = ceil(hypot(MAP_WIDTH / 2.0, MAP_HEIGHT / 2.0)).toInt() + 2
+private const val MARGIN = 250
+internal val BASE_WIDTH = 2 * (MAP_RADIUS + MARGIN)
+internal val BASE_HEIGHT = BASE_WIDTH
 
 /** MapLibre uses 512 logical pixels per tile. Keep all deltas in double precision until drawing. */
 internal class RoadProjection(val center: RoutePoint, val zoom: Double) {
@@ -24,7 +26,8 @@ internal class RoadProjection(val center: RoutePoint, val zoom: Double) {
 	fun y(p: RoutePoint) = (north - mercator(p.lat)) * world / (2 * PI)
 	private fun offset(p: RoutePoint) = max(abs(x(p)), abs(y(p)))
 	fun refresh(p: RoutePoint, z: Double) = z != zoom || offset(p) >= MARGIN * 0.55
-	fun covers(p: RoutePoint, z: Double) = z == zoom && offset(p) < MARGIN - 1
+	fun canDraw(p: RoutePoint) = offset(p) < MARGIN - 1
+	fun covers(p: RoutePoint, z: Double) = z == zoom && canDraw(p)
 }
 
 internal fun turnAngle(modifier: String) = when (modifier) {
@@ -39,7 +42,13 @@ internal fun turnAngle(modifier: String) = when (modifier) {
 }
 
 internal fun RoadView.upcoming() = trip.legs.getOrNull(progress.leg)?.takeUnless {
-	alert.isNotBlank() || progress.offRoute || progress.reroute || progress.arrived
+	explore || alert.isNotBlank() || progress.offRoute || progress.reroute || progress.arrived
+}
+
+internal fun menuWindow(count: Int, selected: Int): IntRange {
+	val rows = minOf(count, 5)
+	val first = (selected - rows / 2).coerceIn(0, count - rows)
+	return first until first + rows
 }
 
 internal fun roadLines(text: String, rows: Int, fits: (String) -> Int): List<String> = buildList {
@@ -112,8 +121,9 @@ internal class RoadCanvas(val projection: RoadProjection, private val snapshot: 
 		strokeWidth = width
 	}
 
-	fun draw(output: Bitmap, view: RoadView, focus: RoutePoint, dutch: Boolean) {
-		prepare(view.trip)
+	fun draw(output: Bitmap, view: RoadView, focus: RoutePoint, dutch: Boolean, orientation: RoadOrientation) {
+		val showRoute = !view.explore && view.trip.path.isNotEmpty()
+		if (showRoute) prepare(view.trip)
 		val car = pixel(focus)
 		val c = Canvas(output)
 		val night = view.night
@@ -123,32 +133,59 @@ internal class RoadCanvas(val projection: RoadProjection, private val snapshot: 
 		c.save()
 		c.clipRect(PANEL, 0, 1000, MAP_HEIGHT)
 		c.drawColor(if (night) 0xff202f40.toInt() else 0xffe6eef4.toInt())
-		c.translate(700f - car.x, MAP_HEIGHT / 2f - car.y)
+		c.translate(PANEL + MAP_WIDTH / 2f, MAP_HEIGHT / 2f)
+		c.save()
+		c.rotate(-orientation.up.toFloat())
+		c.translate(-car.x, -car.y)
 		if (snapshot != null) {
-			check(car.x in 300f..(BASE_WIDTH - 300f) && car.y in 243f..(BASE_HEIGHT - 243f))
+			check(car.x >= MAP_RADIUS && car.x <= BASE_WIDTH - MAP_RADIUS &&
+				car.y >= MAP_RADIUS && car.y <= BASE_HEIGHT - MAP_RADIUS)
 			ink.colorFilter = if (night) nightFilter else null
+			ink.isFilterBitmap = true
 			c.drawBitmap(snapshot.bitmap, null, Rect(0, 0, BASE_WIDTH, BASE_HEIGHT), paint(Color.WHITE))
 			ink.colorFilter = null
 		}
-		c.drawPath(route, paint(if (night) Color.BLACK else Color.WHITE, 17f))
-		c.drawPath(route, paint(blue, 10f))
-		c.translate(car.x, car.y)
+		if (showRoute) {
+			c.drawPath(route, paint(if (night) Color.BLACK else Color.WHITE, 17f))
+			c.drawPath(route, paint(blue, 10f))
+		}
+		c.restore()
 		c.drawCircle(0f, 0f, 27f, paint(0xff092c58.toInt()))
 		c.drawCircle(0f, 0f, 27f, paint(Color.WHITE, 4f))
-		val bearing = view.fix.bearing
-		if (bearing != null && bearing.isFinite()) {
-			c.rotate(bearing.toFloat())
+		if (orientation.marker != null) {
+			c.rotate(orientation.marker.toFloat())
 			c.drawPath(Path().apply {
 				moveTo(0f, -21f); lineTo(15f, 15f); lineTo(0f, 8f); lineTo(-15f, 15f); close()
 			}, paint(Color.WHITE))
 		} else c.drawCircle(0f, 0f, 13f, paint(Color.WHITE))
 		c.restore()
-		if (snapshot == null) {
-			c.drawRoundRect(416f, 16f, 650f, 62f, 12f, 12f, paint(panel))
-			c.label(if (dutch) "Alleen route" else "Route only", 431f, 48f, 204f, 26f)
+		if (view.menu.isNotEmpty()) c.menu(view, panel)
+		else if (snapshot == null) {
+			val status = if (showRoute) {
+				if (dutch) "Alleen route" else "Route only"
+			} else if (dutch) "Geen kaart" else "Map unavailable"
+			c.drawRoundRect(416f, 16f, 680f, 62f, 12f, 12f, paint(panel))
+			c.label(status, 431f, 48f, 234f, 26f)
 		}
 		c.label("© OpenStreetMap contributors · OpenFreeMap · OpenMapTiles", 412f, 510f, 576f, 18f)
 		c.guidance(view, dutch)
+	}
+
+	private fun Canvas.menu(v: RoadView, panel: Int) {
+		val selected = v.selected.coerceIn(0, v.menu.lastIndex)
+		val visible = menuWindow(v.menu.size, selected)
+		val highlight = if (v.night) 0xff81c7ee.toInt() else 0xffa4ecff.toInt()
+		save()
+		clipRect(PANEL, 0, 1000, MAP_HEIGHT)
+		drawRoundRect(416f, 16f, 984f, 100f + visible.count() * 72f, 20f, 20f, paint(panel))
+		label("iDrive", 446f, 63f, 280f, 30f, highlight)
+		label("${selected + 1} / ${v.menu.size}", 816f, 63f, 138f, 26f, highlight)
+		for (i in visible) {
+			val top = 82f + (i - visible.first) * 72f
+			if (i == selected) drawRoundRect(430f, top, 970f, top + 66f, 12f, 12f, paint(highlight))
+			label(v.menu[i], 448f, top + 44f, 504f, 32f, if (i == selected) panel else Color.WHITE)
+		}
+		restore()
 	}
 
 	private fun Canvas.label(value: String, x: Float, y: Float, width: Float, size: Float, color: Int = Color.WHITE) {
@@ -168,39 +205,74 @@ internal class RoadCanvas(val projection: RoadProjection, private val snapshot: 
 	}
 
 	private fun Canvas.guidance(v: RoadView, nl: Boolean) {
-		val accent = 0xff82ddff.toInt()
+		val accent = if (v.night) 0xff86bfda.toInt() else 0xff99e4ff.toInt()
+		val green = if (v.night) 0xff06424a.toInt() else 0xff006658.toInt()
 		val leg = v.upcoming()
-		val alert = v.alert.ifBlank {
-			if (v.progress.offRoute || v.progress.reroute) {
-				if (nl) "Route wordt herberekend" else "Recalculating route"
-			} else ""
+		val alert = when {
+			v.alert.isNotBlank() -> v.alert
+			v.progress.reroute -> if (nl) "Route wordt herberekend" else "Recalculating route"
+			v.progress.offRoute -> if (nl) "Buiten de route" else "Off route"
+			else -> ""
 		}
 		if (alert.isNotBlank()) {
 			drawRect(0f, 0f, 400f, 452f, paint(if (v.night) 0xff831d25.toInt() else 0xffb5212b.toInt()))
 			label("!", 24f, 102f, 352f, 90f)
 			lines(alert, 160f, 38f, 6)
+		} else if (v.explore || (leg == null && !v.progress.arrived)) {
+			label(if (nl) "Navigatie" else "Navigation", 24f, 84f, 352f, 48f)
+			lines(if (nl) "Open het menu met de iDrive-knop" else "Use the iDrive controller to open the menu", 156f, 34f, 4)
+			if (v.menu.isEmpty()) {
+				drawRoundRect(24f, 314f, 376f, 386f, 16f, 16f, paint(green))
+				label(if (nl) "Druk voor menu" else "Press for menu", 46f, 361f, 308f, 33f)
+			}
+			label(v.traffic, 24f, 430f, 352f, 26f, accent)
 		} else {
-			drawRect(0f, 0f, 400f, 142f, paint(if (v.night) 0xff06424a.toInt() else 0xff006658.toInt()))
+			drawRect(0f, 0f, 400f, 124f, paint(green))
 			maneuver(leg, v.progress.arrived)
-			label(v.distance, 146f, 91f, 235f, 56f)
-			lines(v.instruction, 189f, 34f, 3)
+			if (!v.progress.arrived) label(v.distance, 134f, 82f, 246f, 58f)
+			val lanes = leg?.lanes.orEmpty()
 			val street = leg?.street.orEmpty()
-			if (!v.instruction.contains(street, ignoreCase = true) || v.instruction.length > 45)
-				label(street, 24f, 319f, 352f, 30f, accent)
-			drawLine(24f, 340f, 376f, 340f, paint(0xff50708b.toInt(), 2f))
-			label(if (nl) "Aankomst" else "Arrival", 24f, 383f, 160f, 27f, accent)
-			label(v.eta, 194f, 383f, 182f, 36f)
-			label(v.remaining, 24f, 430f, 352f, 32f)
+			val extraStreet = street.isNotBlank() && !v.instruction.contains(street, ignoreCase = true)
+			val recommended = lanes.any { it }
+			lines(v.instruction, 162f, 33f, if (recommended || extraStreet) 3 else 4)
+			if (recommended) laneRow(lanes, accent)
+			else if (extraStreet) label(street, 24f, 286f, 352f, 29f, accent)
+			drawLine(24f, 304f, 376f, 304f, paint(0xff50708b.toInt(), 2f))
+			label(if (nl) "Aankomst" else "Arrival", 24f, 347f, 144f, 28f, accent)
+			label(v.eta, 178f, 347f, 198f, 40f)
+			label(v.remaining, 24f, 390f, 352f, 31f)
+			label(v.traffic, 24f, 430f, 352f, 26f, accent)
 		}
-		if (v.nowPlaying.isNotBlank()) label("♫  ${v.nowPlaying}", 24f, 496f, 352f, 25f, accent)
+		if (v.nowPlaying.isNotBlank()) {
+			drawRect(0f, 452f, 400f, 520f, paint(0x48000000))
+			label("♫  ${v.nowPlaying}", 24f, 495f, 352f, 26f, accent)
+		}
+	}
+
+	// Lane positions only: a recommendation does not tell us the lane's permitted turns.
+	private fun Canvas.laneRow(lanes: List<Boolean>, accent: Int) {
+		val pitch = minOf(56f, 352f / lanes.size)
+		val unit = minOf(1f, pitch / 38f)
+		lanes.forEachIndexed { index, use ->
+			val x = 200f + (index + 0.5f - lanes.size / 2f) * pitch
+			val half = pitch * 0.43f
+			drawRoundRect(x - half, 259f, x + half, 294f, 6f, 6f,
+				paint(if (use) accent else 0xff425773.toInt()))
+			if (use) {
+				val tick = paint(0xff10263c.toInt(), 5f * unit)
+				drawLine(x - 9f * unit, 276f, x - 3f * unit, 282f, tick)
+				drawLine(x - 3f * unit, 282f, x + 10f * unit, 270f, tick)
+			}
+		}
 	}
 
 	private fun Canvas.maneuver(leg: RoadLeg?, arrived: Boolean) {
 		save()
-		translate(72f, 72f)
+		translate(66f, 62f)
+		scale(0.9f, 0.9f)
 		val stroke = paint(Color.WHITE, 10f)
-		val angle = turnAngle(leg?.modifier.orEmpty())
 		val kind = leg?.kind.orEmpty()
+		val angle = turnAngle(if (kind == "uturn") kind else leg?.modifier.orEmpty())
 		when {
 			arrived || kind == "arrive" -> {
 				drawLine(-25f, 43f, -25f, -40f, stroke)
