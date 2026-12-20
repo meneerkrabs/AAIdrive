@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diagnostics_description">Bekijk de app- en Android-versie, de verbindingsstatus en enkele instellingen op deze telefoon. Het rapport bevat geen logboeken, persoonlijke inhoud, identificatiegegevens of locatie. Er wordt niets automatisch verstuurd.</string>
+    <string name="diagnostics_preview">Diagnose bekijken</string>
+    <string name="diagnostics_share">Diagnose delen</string>
+</resources>

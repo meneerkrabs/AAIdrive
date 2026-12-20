@@ -1,11 +1,16 @@
 package me.hufman.androidautoidrive.carapp.maps
 
+import me.hufman.androidautoidrive.drive.RouteRequests
+
 import android.util.Log
 import com.mapbox.api.directions.v5.DirectionsCriteria
 import com.mapbox.api.directions.v5.MapboxDirections
 import com.mapbox.api.directions.v5.models.DirectionsResponse
 import com.mapbox.core.constants.Constants.PRECISION_6
 import com.mapbox.geojson.LineString
+import me.hufman.androidautoidrive.drive.RoutePoint
+import me.hufman.androidautoidrive.drive.RouteProgress
+import me.hufman.androidautoidrive.drive.RouteStep
 import com.mapbox.geojson.Point
 import me.hufman.androidautoidrive.BuildConfig
 import me.hufman.androidautoidrive.maps.CarLocationProvider
@@ -23,6 +28,8 @@ class MapboxNavController(val client: MapboxDirections.Builder, val locationProv
 		fun getInstance(locationProvider: CarLocationProvider, callback: (MapboxNavController) -> Unit): MapboxNavController {
 			val client = MapboxDirections.builder()
 					.overview(DirectionsCriteria.OVERVIEW_FULL)
+					.steps(true)
+					.language(java.util.Locale.getDefault())
 					.profile(DirectionsCriteria.PROFILE_DRIVING_TRAFFIC)
 					.accessToken(BuildConfig.MapboxAccessToken)
 			return MapboxNavController(client, locationProvider, callback)
@@ -34,26 +41,40 @@ class MapboxNavController(val client: MapboxDirections.Builder, val locationProv
 	var currentNavRoute: LineString? = null
 		private set
 
-	fun navigateTo(dest: LatLong) {
-		Log.i(TAG, "Starting navigation to $dest")
-		currentNavDestination = dest
+	var progress: RouteProgress? = null
+		private set
+	private val requests = RouteRequests()
+	private var awaitingLocation = false
 
-		val currentLocation = locationProvider.currentLocation
-		if (currentLocation == null) {
-			Log.w(TAG, "No car location yet, cancelling route search")
-			return
-		}
-		routeNavigation(LatLong(currentLocation.latitude, currentLocation.longitude), dest)
+	fun navigateTo(dest: LatLong) {
+		requests.cancel()
+		currentNavRoute = null
+		progress = null
+		currentNavDestination = dest
+		awaitingLocation = true
+		callback(this)
+		onLocationAvailable()
+	}
+
+	fun onLocationAvailable() {
+		if (!awaitingLocation) return
+		val here = locationProvider.currentLocation ?: return
+		val dest = currentNavDestination ?: return
+		awaitingLocation = false
+		routeNavigation(LatLong(here.latitude, here.longitude), dest)
 	}
 
 	fun stopNavigation() {
-		Log.i(TAG, "Stopping navigation")
+		requests.cancel()
+		awaitingLocation = false
 		currentNavDestination = null
 		currentNavRoute = null
+		progress = null
 		callback(this)
 	}
 
 	private fun routeNavigation(start: LatLong, dest: LatLong) {
+		val requestId = requests.begin()
 		val request = client.waypoints(ArrayList())     // clear any previous origin/destination
 				.bearings(ArrayList())
 				.origin(start.toPoint())
@@ -62,21 +83,31 @@ class MapboxNavController(val client: MapboxDirections.Builder, val locationProv
 				.build()
 		request.enqueueCall(object: Callback<DirectionsResponse> {
 			override fun onResponse(call: Call<DirectionsResponse>, response: Response<DirectionsResponse>) {
-				val data = response.body()
-				Log.i(TAG, data.toString())
-				val route = data?.routes()?.getOrNull(0)
+				if (!requests.current(requestId)) return
+				val route = response.body()?.routes()?.firstOrNull()
 				val geometry = route?.geometry()
-				if (geometry == null) {
-					Log.w(TAG, "Failed to find route! ${data?.message()}")
-					return
+				if (geometry.isNullOrEmpty()) return stopNavigation()
+				try {
+					val line = LineString.fromPolyline(geometry, PRECISION_6)
+					if (line.coordinates().size < 2) return stopNavigation()
+					val steps = route.legs().orEmpty().flatMap { leg -> leg.steps().orEmpty() }
+					progress = RouteProgress(steps.map { step ->
+						val points = step.geometry()?.takeIf { it.isNotBlank() }?.let {
+							LineString.fromPolyline(it, PRECISION_6).coordinates()
+						}.orEmpty()
+						RouteStep(points.map { RoutePoint(it.latitude(), it.longitude()) },
+							step.duration(), step.maneuver().instruction().orEmpty())
+					})
+					currentNavRoute = line
+				} catch (_: RuntimeException) {
+					Log.w(TAG, "Could not decode route geometry")
+					return stopNavigation()
 				}
-				currentNavRoute = LineString.fromPolyline(geometry, PRECISION_6)
-				Log.i(TAG, "Decoded polyline $currentNavRoute")
 				callback(this@MapboxNavController)
 			}
 
 			override fun onFailure(call: Call<DirectionsResponse>, t: Throwable) {
-				Log.w(TAG, "Failed to find route! $t")
+				if (requests.current(requestId)) stopNavigation()
 			}
 		})
 	}

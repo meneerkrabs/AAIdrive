@@ -13,6 +13,8 @@ import com.google.gson.Gson
 import com.soywiz.kds.iterators.fastForEachReverse
 import com.spotify.android.appremote.api.ConnectionParams
 import com.spotify.android.appremote.api.SpotifyAppRemote
+import com.spotify.android.appremote.api.error.UserNotAuthorizedException
+import com.spotify.protocol.client.CallResult
 import com.spotify.protocol.client.Subscription
 import com.spotify.protocol.types.*
 import kotlinx.coroutines.*
@@ -97,7 +99,7 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 			Log.i(TAG, "Attempting to connect to Spotify Remote")
 			val params = ConnectionParams.Builder(getClientId(context))
 					.setRedirectUri(REDIRECT_URI)
-					.showAuthView(prompt)
+					.showAuthView(prompt && !isProbing)
 					.build()
 
 			val pendingController = MutableObservable<SpotifyAppController>()
@@ -111,8 +113,8 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 						// but only if we previously had support or are manually prompting
 						lastError = e
 					}
-					// remember that we failed to connect
-					if (pendingController.value == null) {
+					// A transport failure (including offline mode) isn't a permission denial.
+					if (pendingController.value == null && e is UserNotAuthorizedException) {
 						appSettings[AppSettings.KEYS.SPOTIFY_CONTROL_SUCCESS] = "false"
 					}
 					// disconnect an existing session, if any
@@ -198,7 +200,8 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 	var position: PlaybackPosition = PlaybackPosition(true, false, 0, 0, -1)
 	var currentTrackLibrary: Boolean? = null
 	var currentPlayerContext: PlayerContext = PlayerContext()
-	var queueMetadata: QueueMetadata? = null
+	@Volatile var queueMetadata: QueueMetadata? = null
+	@Volatile private var incompleteQueue = false
 	val coverArtCache = LruCache<ImageUri, Bitmap>(50)
 	var createQueueMetadataJob: Job? = null
 	var defaultDispatcher = Dispatchers.Default
@@ -220,31 +223,30 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 
 			// update the current track info
 			val track = playerState.track
+			currentTrackLibrary = null
 			if (track != null) {
-				val cachedCoverArt = currentSongCoverArtCache[track.imageUri]
-				currentTrack = MusicMetadata.fromSpotify(track, coverArt = cachedCoverArt)
-				val loadingTrack = currentTrack
-				if (cachedCoverArt == null) {
-					// try to load the coverart
-					val coverArtLoader = remote.imagesApi.getImage(track.imageUri)
-					coverArtLoader.setResultCallback { coverArt ->
+				val cachedCoverArt = track.imageUri?.let { currentSongCoverArtCache[it] }
+				val loadingTrack = MusicMetadata.fromSpotify(track, coverArt = cachedCoverArt)
+				currentTrack = loadingTrack
+				if (cachedCoverArt == null && track.imageUri != null) {
+					remote.imagesApi.getImage(track.imageUri).setResultCallback { coverArt ->
+						if (!connected || coverArt == null) return@setResultCallback
 						currentSongCoverArtCache.put(track.imageUri, coverArt)
-						if (loadingTrack?.mediaId == currentTrack?.mediaId) {   // still playing the same song
+						if (loadingTrack === currentTrack) {
 							currentTrack = MusicMetadata.fromSpotify(track, coverArt = coverArt)
 							callback?.invoke(this)
 						}
 					}
 				}
-				currentTrackLibrary = null
 				remote.userApi.getLibraryState(track.uri).setResultCallback {
-					currentTrackLibrary = it.isAdded
+					if (connected && currentTrack?.mediaId == track.uri) currentTrackLibrary = it?.isAdded
 				}
 			} else {
 				currentTrack = null
 			}
 
 			// update a progress bar
-			position = PlaybackPosition(playerState.isPaused, false, lastPosition = playerState.playbackPosition, maximumPosition = playerState.track.duration)
+			position = PlaybackPosition(playerState.isPaused, false, lastPosition = playerState.playbackPosition, maximumPosition = track?.duration ?: -1)
 
 			callback?.invoke(this)
 		}
@@ -258,28 +260,23 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 			Log.d(TAG, "Heard an update from Spotify queue: ${playerContext.uri}")
 			// update the current queue
 			val uri = playerContext.uri
-			if (currentPlayerContext.uri != uri) {
+			if (!connected) return@setEventCallback
+			if (currentPlayerContext.uri != uri || incompleteQueue) {
+				createQueueMetadataJob?.cancel()
+				if (currentPlayerContext.uri != uri) queueMetadata = null
 				currentPlayerContext = playerContext
-
-				// if there are any running QueueMetadata creation jobs then stop those
-				if (createQueueMetadataJob?.isActive == true) {
-					createQueueMetadataJob?.cancel()
-				}
-				createQueueMetadataJob = null
+				incompleteQueue = false
 
 				webApi.clearPendingQueueMetadataCreate()
 
 				val isLikedSongsPlaylist = playerContext.type == "your_library" || playerContext.type == "your_library_tracks"
 				val isArtistPlaylist = playerContext.type == "artist" || playerContext.type == "your_library_artist"
-				val isPodcastPlaylist = playerContext.type == "show"
 				if (isLikedSongsPlaylist || playerContext.title == SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME) {
 					createLikedSongsQueueMetadata()
 				} else if (isArtistPlaylist || playerContext.title == SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME) {
 					createArtistTopSongsQueueMetadata()
-				} else if (isPodcastPlaylist) {
-					createPodcastQueueMetadata(playerContext)
 				} else {
-					createPlaylistQueueMetadata(playerContext, true)
+					createPlaylistQueueMetadata(playerContext, playerContext.type == "playlist")
 				}
 			}
 
@@ -292,6 +289,9 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 	 * API. If the Web API is not authorized then the [QueueMetadata] is created from the app remote API.
 	 */
 	fun createArtistTopSongsQueueMetadata() {
+		if (!connected || isProbing || (currentPlayerContext.type !in listOf("artist", "your_library_artist") &&
+				currentPlayerContext.title != SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME)) return
+		createQueueMetadataJob?.cancel()
 		createQueueMetadataJob = GlobalScope.launch(defaultDispatcher) {
 			val artistSongsTemporaryPlaylistStateKey = AppSettings.KEYS.SPOTIFY_ARTIST_SONGS_PLAYLIST_STATE
 			val artistSongsStateJson = appSettings[artistSongsTemporaryPlaylistStateKey]
@@ -305,6 +305,7 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 			}
 
 			val queueItems = webApi.getArtistTopSongs(this@SpotifyAppController, artistUri) ?: emptyList()
+			ensureActive()
 			if (queueItems.isNotEmpty()) {
 				if (temporaryPlaylistState != null) {
 					Log.d(TAG, "Previous artist state found and loaded for artist ${currentPlayerContext.title}")
@@ -312,7 +313,7 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 				} else {
 					// PlayerContext title of an artist playlist is sometimes blank
 					if (currentPlayerContext.title.isBlank()) {
-						currentPlayerContext = PlayerContext(currentPlayerContext.uri, getCurrentQueueListItem().title, currentPlayerContext.subtitle, currentPlayerContext.type)
+						currentPlayerContext = PlayerContext(currentPlayerContext.uri, getCurrentQueueListItem()?.takeIf { it.uri == currentPlayerContext.uri }?.title ?: currentPlayerContext.title, currentPlayerContext.subtitle, currentPlayerContext.type)
 					}
 
 					temporaryPlaylistState = if (artistSongsStateJson.isBlank()) {
@@ -325,7 +326,7 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 
 					if (temporaryPlaylistState == null) {
 						Log.e(TAG, "Error creating artist songs playlist for artist ${currentPlayerContext.title}, falling back to app remote API")
-						createPlaylistQueueMetadata(currentPlayerContext, false)
+						createQueueMetadataWithAppRemote(currentPlayerContext)
 						return@launch
 					}
 				}
@@ -334,7 +335,7 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 
 				callback?.invoke(this@SpotifyAppController)
 			} else {
-				createPlaylistQueueMetadata(currentPlayerContext, false)
+				createQueueMetadataWithAppRemote(currentPlayerContext)
 			}
 		}
 	}
@@ -344,8 +345,12 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 	 * not authorized then the the [QueueMetadata] is created from the app remote API.
 	 */
 	fun createLikedSongsQueueMetadata() {
+		if (!connected || isProbing || (currentPlayerContext.type !in listOf("your_library", "your_library_tracks") &&
+				currentPlayerContext.title != SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME)) return
+		createQueueMetadataJob?.cancel()
 		createQueueMetadataJob = GlobalScope.launch(defaultDispatcher) {
 			val queueItems = webApi.getLikedSongs(this@SpotifyAppController) ?: emptyList()
+			ensureActive()
 			if (queueItems.isNotEmpty()) {
 				queueMetadata = QueueMetadata(currentPlayerContext.title, null, queueItems)
 				onQueueLoaded?.invoke()
@@ -362,7 +367,7 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 				}
 				if (temporaryPlaylistState == null) {
 					Log.e(TAG, "Error creating liked songs playlist, falling back to app remote API")
-					createPlaylistQueueMetadata(currentPlayerContext, false)
+					createQueueMetadataWithAppRemote(currentPlayerContext)
 					return@launch
 				}
 
@@ -370,7 +375,7 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 
 				callback?.invoke(this@SpotifyAppController)
 			} else {
-				createPlaylistQueueMetadata(currentPlayerContext, false)
+				createQueueMetadataWithAppRemote(currentPlayerContext)
 			}
 		}
 	}
@@ -399,14 +404,18 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 
 		val temporaryPlaylistState = TemporaryPlaylistState(queueItemsHashCode, playlistUri, playlistId, currentPlayerContext.title, currentPlayerContext.uri)
 
+		currentCoroutineContext().ensureActive()
+		val sourceUri = currentPlayerContext.uri
 		currentPlayerContext = PlayerContext(temporaryPlaylistState.playlistUri, currentPlayerContext.title, currentPlayerContext.subtitle, currentPlayerContext.type)
 
-		val coverArt = getQueueCoverArt()
+		val coverArt = getQueueCoverArt(sourceUri)
 		queueMetadata = QueueMetadata(currentPlayerContext.title, null, queueItems, coverArt, currentPlayerContext.uri)
 		onQueueLoaded?.invoke()
 
-		val coverArtBase64 = Base64.encodeToString(Utils.compressBitmapJpg(coverArt, 85), Base64.NO_WRAP)
-		webApi.setPlaylistImage(playlistId, coverArtBase64)
+		if (coverArt != null) {
+			val coverArtBase64 = Base64.encodeToString(Utils.compressBitmapJpg(coverArt, 85), Base64.NO_WRAP)
+			webApi.setPlaylistImage(playlistId, coverArtBase64)
+		}
 
 		return temporaryPlaylistState
 	}
@@ -426,13 +435,15 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 			temporaryPlaylistState.hashCode = queueItemsHashCode
 
 			if (currentPlayerContext.uri != temporaryPlaylistState.playlistUri) {
-				temporaryPlaylistState.playlistTitle = getCurrentQueueListItem().title
+				temporaryPlaylistState.playlistTitle = getCurrentQueueListItem()?.takeIf { it.uri == currentPlayerContext.uri }?.title ?: currentPlayerContext.title
 			}
 		}
 
+		currentCoroutineContext().ensureActive()
+		val sourceUri = currentPlayerContext.uri
 		currentPlayerContext = PlayerContext(temporaryPlaylistState.playlistUri, temporaryPlaylistState.playlistTitle, currentPlayerContext.subtitle, currentPlayerContext.type)
 
-		val coverArt = getQueueCoverArt()
+		val coverArt = getQueueCoverArt(sourceUri)
 		queueMetadata = QueueMetadata(currentPlayerContext.title, null, queueItems, coverArt, currentPlayerContext.uri)
 		onQueueLoaded?.invoke()
 
@@ -469,31 +480,14 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 	 * to create the [QueueMetadata].
 	 */
 	private fun createPlaylistQueueMetadata(playerContext: PlayerContext, useWebApi: Boolean) {
+		val uri = playerContext.uri ?: return
 		createQueueMetadataJob = GlobalScope.launch(defaultDispatcher) {
-			if (currentPlayerContext.uri != null) {
-				currentPlayerContext = playerContext
-				if (useWebApi) {
-					val queueItems = webApi.getPlaylistSongs(this@SpotifyAppController, playerContext.uri) ?: emptyList()
-					if (queueItems.isNotEmpty()) {
-						createQueueMetadataFromPlayerContext(playerContext, queueItems)
-					} else {
-						Log.e(TAG, "Error getting songs from playlist ${playerContext.uri}, falling back to app remote API")
-						createQueueMetadataWithAppRemote(playerContext)
-					}
-				} else {
-					createQueueMetadataWithAppRemote(playerContext)
-				}
-			}
-		}
-	}
-
-	/**
-	 * Creates the [QueueMetadata] for the podcast playlist.
-	 */
-	private fun createPodcastQueueMetadata(playerContext: PlayerContext) {
-		createQueueMetadataJob = GlobalScope.launch(defaultDispatcher) {
-			if (currentPlayerContext.uri != null) {
+			val songs = if (useWebApi) webApi.getPlaylistSongs(this@SpotifyAppController, uri) else null
+			ensureActive()
+			if (songs.isNullOrEmpty()) {
 				createQueueMetadataWithAppRemote(playerContext)
+			} else {
+				createQueueMetadataFromPlayerContext(playerContext, songs)
 			}
 		}
 	}
@@ -501,94 +495,81 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 	/**
 	 * Creates the [QueueMetadata] for the provided [PlayerContext] using the app remote API.
 	 */
-	private fun createQueueMetadataWithAppRemote(playerContext: PlayerContext) {
-		val listItem = ListItem(playerContext.uri, playerContext.uri, null, playerContext.title, playerContext.subtitle, false, true)
-		loadPaginatedItems(listItem, { currentPlayerContext.uri == playerContext.uri }) {
-			val queueItems = removeShufflePlayButtonMetadata(it, currentPlayerContext.uri)
-			createQueueMetadataFromPlayerContext(playerContext, queueItems)
-		}
+	private suspend fun createQueueMetadataWithAppRemote(playerContext: PlayerContext) {
+		val uri = playerContext.uri ?: return
+		val listItem = ListItem(uri, uri, null, playerContext.title, playerContext.subtitle, false, true)
+		val result = loadPaginatedItems(listItem)
+		val songs = removeShufflePlayButtonMetadata(result.items, uri)
+		currentCoroutineContext().ensureActive()
+		incompleteQueue = !result.complete || songs.isEmpty()
+		if (incompleteQueue && songs.size < (queueMetadata?.songs?.size ?: 0)) return
+		createQueueMetadataFromPlayerContext(playerContext, songs)
 	}
 
-	/**
-	 * Creates the [QueueMetadata] for the provided [PlayerContext].
-	 */
-	private fun createQueueMetadataFromPlayerContext(playerContext: PlayerContext, queueItems: List<MusicMetadata>) {
-		// builds the QueueMetadata while waiting for cover art to load
-		queueMetadata = QueueMetadata(playerContext.title, playerContext.subtitle, queueItems, mediaId = playerContext.uri)
-		currentPlayerContext = PlayerContext(playerContext.uri, playerContext.title, playerContext.subtitle, playerContext.type)
-
-		GlobalScope.launch(defaultDispatcher) {
-			val coverArt = getQueueCoverArt()
-			queueMetadata = QueueMetadata(playerContext.title, playerContext.subtitle, queueItems, coverArt, playerContext.uri)
-		}
-
+	private suspend fun createQueueMetadataFromPlayerContext(playerContext: PlayerContext, queueItems: List<MusicMetadata>) {
+		currentCoroutineContext().ensureActive()
+		val queue = QueueMetadata(playerContext.title, playerContext.subtitle, queueItems, mediaId = playerContext.uri)
+		queueMetadata = queue
 		onQueueLoaded?.invoke()
-		callback?.invoke(this@SpotifyAppController)
+		callback?.invoke(this)
+
+		// Keep the cover lookup in the same cancellable job as the queue, even for A -> B -> A.
+		val coverArt = getQueueCoverArt() ?: return
+		if (queueMetadata === queue) {
+			queueMetadata = queue.copy(coverArt = coverArt)
+			callback?.invoke(this)
+		}
 	}
 
 	/**
 	 * Retrieves the [ListItem] of the current queue.
 	 */
-	private suspend fun getCurrentQueueListItem(): ListItem {
-		val deferred = CompletableDeferred<ListItem>()
-		val recentlyPlayedUri = "com.spotify.recently-played"
-		val li = ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true)
-		remote.contentApi.getChildrenOfItem(li, 1, 0).setResultCallback { recentlyPlayed ->
-			val item = recentlyPlayed?.items?.get(0)
-			if (item != null) {
-				deferred.complete(item)
+	private suspend fun getCurrentQueueListItem(): ListItem? {
+		val uri = "com.spotify.recently-played"
+		val recent = ListItem(uri, uri, null, null, null, false, true)
+		return remote.contentApi.getChildrenOfItem(recent, 1, 0).awaitRemote()?.items?.firstOrNull()
+	}
+
+	private suspend fun getQueueCoverArt(expectedUri: String = currentPlayerContext.uri): Bitmap? {
+		val item = getCurrentQueueListItem() ?: return null
+		if (item.uri != expectedUri && item.uri != currentPlayerContext.uri) return null
+		val imageUri = item.imageUri ?: return null
+		return remote.imagesApi.getImage(imageUri, Image.Dimension.THUMBNAIL).awaitRemote()
+	}
+
+	private suspend fun <T> CallResult<T>.awaitRemote(): T? = withTimeoutOrNull(10000L) {
+		val result = CompletableDeferred<T?>()
+		setResultCallback { result.complete(it) }
+		setErrorCallback { result.complete(null) }
+		try {
+			result.await()
+		} finally {
+			if (!result.isCompleted) this@awaitRemote.cancel()
+		}
+	}
+
+	private data class RemoteItems(val items: List<MusicMetadata>, val complete: Boolean)
+
+	private suspend fun loadPaginatedItems(parentItem: ListItem): RemoteItems {
+		val songs = ArrayList<MusicMetadata>()
+		var offset = 0
+		var total = 0
+		var retried = false
+		do {
+			val page = remote.contentApi.getChildrenOfItem(parentItem, 200, offset).awaitRemote()
+			total = maxOf(total, page?.total ?: 0)
+			if (page == null || page.offset != offset || page.items.isNullOrEmpty()) {
+				if (page != null && total == 0) break
+				// Retry one interrupted read at the same offset, never a playback or write command.
+				if (retried) return RemoteItems(songs, false)
+				retried = true
+				continue
 			}
-		}
-
-		return deferred.await()
-	}
-
-	/**
-	 * Retrieves the cover art of the current queue.
-	 */
-	private suspend fun getQueueCoverArt(): Bitmap {
-		val deferred = CompletableDeferred<Bitmap>()
-		val item = getCurrentQueueListItem()
-		remote.imagesApi.getImage(item.imageUri, Image.Dimension.THUMBNAIL).setResultCallback { coverArt ->
-			deferred.complete(coverArt)
-		}
-
-		return deferred.await()
-	}
-
-	/**
-	 * Loads the complete children contents of the given parentItem
-	 * checking if stillValid at each step
-	 * and then passing it to onComplete at the end
-	 */
-	private fun loadPaginatedItems(parentItem: ListItem,
-	                               stillValid: () -> Boolean, onComplete: (List<MusicMetadata>) -> Unit) {
-		loadPaginatedItems(LinkedList(), parentItem, stillValid, onComplete)
-	}
-
-	/**
-	 * Loads the complete children contents of the given parentItem
-	 * into the destination list
-	 * checking if stillValid at each step
-	 * and passing the destination list to onComplete at the end
-	 */
-	private fun loadPaginatedItems(destination: MutableList<MusicMetadata>, parentItem: ListItem,
-	                               stillValid: () -> Boolean, onComplete: (List<MusicMetadata>) -> Unit) {
-		remote.contentApi.getChildrenOfItem(parentItem, 200, destination.size).setResultCallback { items ->
-			if (items != null && stillValid()) {    // this is still a valid request
-				destination.addAll(items.items.filterNotNull().map { listItem: ListItem ->
-					SpotifyMusicMetadata.fromSpotifyQueueListItem(this, listItem)
-				})
-				if (destination.size < items.total && items.items.isNotEmpty()) {   // more tracks to load
-					loadPaginatedItems(destination, parentItem, stillValid, onComplete)
-				} else {
-					onComplete(destination)
-				}
-			}
-		}.setErrorCallback {
-			Log.w(TAG, "Unable to fetch Spotify content", it)
-			onComplete(destination)
-		}
+			page.items.filterNotNull().mapTo(songs) { SpotifyMusicMetadata.fromSpotifyQueueListItem(this, it) }
+			offset += page.items.size
+			retried = false
+		} while (retried || offset < total)
+		return RemoteItems(songs, true)
 	}
 
 	override fun play() {
@@ -614,15 +595,15 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 
 	override fun playSong(song: MusicMetadata) {
 		// if the item is a track then load the album context for it so the rest of the album is queued up
-		if (song.subtitle == "Track") {
-			// album queue loaded is not the correct context for the song, will need to load the correct album into the queue
+		onQueueLoaded = null
+		if (song.subtitle == "Track" && song.album != null) {
 			if (queueMetadata?.mediaId != song.album) {
-				remote.playerApi.play(song.album)
-
-				// queue is loaded async but is needed before playing the song from the queue
+				// Register before play and consume once, only for the requested album.
 				onQueueLoaded = {
-					playQueue(song)
+					onQueueLoaded = null
+					if (queueMetadata?.mediaId == song.album) playQueue(song)
 				}
+				remote.playerApi.play(song.album)
 			} else {
 				playQueue(song)
 			}
@@ -632,17 +613,23 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 	}
 
 	override fun playQueue(song: MusicMetadata) {
-		// queue item equality is based on queueId, which we are storing as the uri hashCode
-		// we don't know the index to jump to
-		// so, we have to iterate through the queue to find the user's selected queueId
-		val queueUri = this.currentPlayerContext.uri
-		if (song.queueId != null) {
-			queueMetadata?.songs?.forEachIndexed { index, it ->
-				if (it.queueId == song.queueId) {
-					remote.playerApi.skipToIndex(queueUri, index)
-					return
-				}
-			}
+		val queue = queueMetadata ?: return
+		val songs = queue.songs ?: return
+		val context = currentPlayerContext
+		val uri = context.uri ?: return
+		if (!connected || queue.mediaId != uri || song.queueId == null) return
+		// Prefer the actual row for duplicates. A URI hash alone can collide.
+		var index = songs.indexOfFirst { it === song }
+		if (index < 0) index = songs.indexOfFirst { it.queueId == song.queueId && it.mediaId == song.mediaId }
+		if (index < 0) return
+
+		// Radio and shuffle order need not match the browsed list. Never toggle shuffle.
+		val dynamic = isShuffling() || context.type == "radio" || context.type == "station" ||
+				uri.startsWith("spotify:station:") || uri.startsWith("spotify:radio:")
+		if (dynamic && song.mediaId?.startsWith("spotify:track:") == true) {
+			remote.playerApi.play(song.mediaId)
+		} else {
+			remote.playerApi.skipToIndex(uri, index)
 		}
 	}
 
@@ -755,40 +742,25 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 
 	override suspend fun browse(directory: MusicMetadata?): List<MusicMetadata> {
 		val isArtistDirectory: (MusicMetadata?) -> Boolean = {it?.mediaId?.contains(":artists:") == true}
-		val deferred = CompletableDeferred<List<MusicMetadata>>()
 		if (directory?.mediaId == null) {
-			remote.contentApi.getRecommendedContentItems("default").setResultCallback { results ->
-				val items = (results?.items ?: emptyArray()).toMutableList()
-				includedRootEntries.fastForEachReverse { item ->
-					if (items.size > 0 && !items.any { it.id == item.id || item.alternativeIds.contains(it.id) }) {
-						items.add(1, item)  // add at #1 because #0 is recently-played
-					}
+			val results = remote.contentApi.getRecommendedContentItems("default").awaitRemote()
+			val items = results?.items?.filterNotNull()?.toMutableList() ?: return emptyList()
+			includedRootEntries.fastForEachReverse { item ->
+				if (items.isNotEmpty() && items.none { it.id == item.id || item.alternativeIds.contains(it.id) }) {
+					items.add(1, item)  // add at #1 because #0 is recently-played
 				}
-
-				deferred.complete(items.map {
-					SpotifyMusicMetadata.fromBrowseItem(this, it)
-				})
-			}.setErrorCallback {
-				deferred.complete(LinkedList())
 			}
+			return items.map { SpotifyMusicMetadata.fromBrowseItem(this, it) }
 		} else if (isArtistDirectory(directory)) {
-			GlobalScope.launch(defaultDispatcher) {
-				val artistMediaId = directory.mediaId
-				val artistTopSongs = webApi.getArtistTopSongs(this@SpotifyAppController, artistMediaId) ?: emptyList()
-				if (artistTopSongs.isNotEmpty()) {
-					deferred.complete(artistTopSongs)
-				} else {
-					loadPaginatedItems(directory.toListItem(), { !deferred.isCancelled }) { results ->
-						deferred.complete(removeShufflePlayButtonMetadata(results, artistMediaId))
-					}
-				}
-			}
+			val artistMediaId = directory.mediaId
+			val artistTopSongs = webApi.getArtistTopSongs(this, artistMediaId)
+			if (!artistTopSongs.isNullOrEmpty()) return artistTopSongs
+			return removeShufflePlayButtonMetadata(loadPaginatedItems(directory.toListItem()).items, artistMediaId)
 		} else {
-			loadPaginatedItems(directory.toListItem(), { !deferred.isCancelled }) { results ->
-				deferred.complete(results.filterNot { it.title == SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME || it.title == SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME })
+			return loadPaginatedItems(directory.toListItem()).items.filterNot {
+				it.title == SpotifyWebApi.LIKED_SONGS_PLAYLIST_NAME || it.title == SpotifyWebApi.ARTIST_SONGS_PLAYLIST_NAME
 			}
 		}
-		return deferred.await()
 	}
 
 	/**
@@ -824,8 +796,12 @@ class SpotifyAppController(context: Context, val remote: SpotifyAppRemote, val w
 
 	override fun disconnect() {
 		Log.d(TAG, "Disconnecting from Spotify")
+		if (!connected) return
 		this.connected = false
 		this.callback = null
+		createQueueMetadataJob?.cancel()
+		onQueueLoaded = null
+		queueMetadata = null
 		try {
 			spotifySubscription.cancel()
 		} catch (e: Exception) {

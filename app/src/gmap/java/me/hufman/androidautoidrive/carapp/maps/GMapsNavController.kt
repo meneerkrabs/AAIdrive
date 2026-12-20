@@ -1,5 +1,7 @@
 package me.hufman.androidautoidrive.carapp.maps
 
+import me.hufman.androidautoidrive.drive.RouteRequests
+
 import android.content.Context
 import android.content.pm.PackageManager
 import android.util.Log
@@ -32,20 +34,36 @@ class GMapsNavController(val geoClient: GeoApiContext, val locationProvider: Car
 	var currentNavRoute: List<LatLng>? = null
 		private set
 
-	fun navigateTo(dest: LatLong) {
-		currentNavDestination = dest
+	private val requests = RouteRequests()
+	private var awaitingLocation = false
 
-		val currentLocation = locationProvider.currentLocation ?: return
-		routeNavigation(LatLong(currentLocation.latitude, currentLocation.longitude), dest)
+	fun navigateTo(dest: LatLong) {
+		requests.cancel()
+		currentNavRoute = null
+		currentNavDestination = dest
+		awaitingLocation = true
+		callback(this)
+		onLocationAvailable()
+	}
+
+	fun onLocationAvailable() {
+		if (!awaitingLocation) return
+		val here = locationProvider.currentLocation ?: return
+		val dest = currentNavDestination ?: return
+		awaitingLocation = false
+		routeNavigation(LatLong(here.latitude, here.longitude), dest)
 	}
 
 	fun stopNavigation() {
+		requests.cancel()
+		awaitingLocation = false
 		currentNavDestination = null
 		currentNavRoute = null
 		callback(this)
 	}
 
 	private fun routeNavigation(start: LatLong, dest: LatLong) {
+		val requestId = requests.begin()
 		// start a route search
 		val origin = com.google.maps.model.LatLng(start.latitude, start.longitude)
 		val routeDest = com.google.maps.model.LatLng(dest.latitude, dest.longitude)
@@ -56,20 +74,21 @@ class GMapsNavController(val geoClient: GeoApiContext, val locationProvider: Car
 				.destination(routeDest)
 		directionsRequest.setCallback(object: PendingResult.Callback<DirectionsResult> {
 			override fun onFailure(e: Throwable?) {
-				Log.w(TAG, "Failed to find route! $e")
-//				throw e ?: return
+				android.os.Handler(android.os.Looper.getMainLooper()).post {
+					if (requests.current(requestId)) stopNavigation()
+				}
 			}
 
 			override fun onResult(result: DirectionsResult?) {
-				if (result == null || result.routes.isEmpty()) { return }
-				Log.i(TAG, "Adding route to map")
-				// this needs to be on the main thread
-				val decodedPath = result.routes[0].overviewPolyline.decodePath()
-				currentNavRoute = decodedPath.map {
-					// convert from route LatLng to map LatLng
-					LatLng(it.lat, it.lng)
+				val points = try {
+					result?.routes?.firstOrNull()?.overviewPolyline?.decodePath()?.map { LatLng(it.lat, it.lng) }
+				} catch (_: RuntimeException) { null }
+				android.os.Handler(android.os.Looper.getMainLooper()).post {
+					if (!requests.current(requestId)) return@post
+					if (points == null || points.size < 2) return@post stopNavigation()
+					currentNavRoute = points
+					callback(this@GMapsNavController)
 				}
-				callback(this@GMapsNavController)
 			}
 		})
 	}

@@ -163,7 +163,7 @@ class NotificationListenerServiceImpl: NotificationListenerService() {
 			Log.i(TAG, "Notification removed: ${sbn?.notification?.extras?.get("android.title")}")
 		}
 		super.onNotificationRemoved(sbn, rankingMap)
-		updateNotificationList()
+		updateNotificationList(sbn?.key)
 	}
 
 	override fun onNotificationPosted(sbn: StatusBarNotification?, rankingMap: RankingMap?) {
@@ -186,24 +186,26 @@ class NotificationListenerServiceImpl: NotificationListenerService() {
 		super.onNotificationPosted(sbn, rankingMap)
 	}
 
-	fun updateNotificationList() {
+	fun updateNotificationList(removedKey: String? = null) {
 		if (!iDriveConnectionReceiver.isConnected) return
-		try {
-			val notifications = this.activeNotifications ?: emptyArray()
-			val current = notifications.filter {
-				notificationParser.shouldShowNotification(it)
-			}.map {
-				notificationParser.summarizeNotification(it)
-			}
-			NotificationsState.replaceNotifications(current)
-		} catch (e: NullPointerException) {
-			Log.w(TAG, "Unable to fetch activeNotifications: $e")
+		val notifications = try {
+			activeNotifications ?: emptyArray()
 		} catch (e: RuntimeException) {
-			Log.w(TAG, "Unable to fetch activeNotifications: $e")
-		} catch (e: SecurityException) {
-			Log.w(TAG, "Unable to fetch activeNotifications: $e")
+			Log.w(TAG, "Unable to fetch active notifications: ${e.javaClass.simpleName}")
+			emptyArray()
 		}
-		carController.onUpdatedList()
+		val current = notifications.mapNotNull { sbn ->
+			try {
+				if (!notificationParser.shouldShowNotification(sbn)) return@mapNotNull null
+				notificationParser.summarizeNotification(sbn).takeUnless { it.isNavigation && it.title.isBlank() }
+			} catch (e: RuntimeException) {
+				// A malformed notification must not freeze other apps' updates or removals.
+				Log.w(TAG, "Unable to parse notification: ${e.javaClass.simpleName}")
+				null
+			}
+		}
+		NotificationsState.replaceNotifications(current)
+		carController.onUpdatedList(removedKey)
 	}
 
 	open class CarNotificationControllerListener(private val listenerService: NotificationListenerService): CarNotificationController {

@@ -1,5 +1,7 @@
 package me.hufman.androidautoidrive.phoneui
 
+import me.hufman.androidautoidrive.drive.NavigationInput
+
 import android.animation.ObjectAnimator
 import android.content.Intent
 import android.graphics.Point
@@ -22,7 +24,6 @@ class NavIntentActivity: AppCompatActivity() {
 	companion object {
 		val TAG = "NavActivity"
 
-		val URL_MATCHER = Regex("(https?|geo|google.navigation)://[^ ]*")
 	}
 
 	val viewModel by viewModels<NavigationStatusModel> { NavigationStatusModel.Factory(this.applicationContext) }
@@ -84,10 +85,7 @@ class NavIntentActivity: AppCompatActivity() {
 		}
 	}
 
-	private fun decodeTextQuery(query: String?): String? {
-		query ?: return null
-		return URL_MATCHER.find(query)?.let { it.value }
-	}
+	private fun decodeTextQuery(query: String?): String? = NavigationInput.extract(query)
 
 	override fun onResume() {
 		super.onResume()

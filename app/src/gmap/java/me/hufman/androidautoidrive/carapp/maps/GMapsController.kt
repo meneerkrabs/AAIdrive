@@ -32,7 +32,7 @@ class GMapsController(private val context: Context,
 
 	val navController = GMapsNavController.getInstance(context, carLocationProvider) {
 		drawNavigation()
-		mapAppMode.currentNavDestination = it.currentNavDestination
+		mapAppMode.currentNavDestination = if (it.currentNavRoute != null) it.currentNavDestination else null
 	}
 	val gMapLocationSource = GMapsLocationSource()
 	var currentLocation: Location? = null
@@ -102,6 +102,7 @@ class GMapsController(private val context: Context,
 	}
 
 	private fun onLocationUpdate(location: Location) {
+		navController.onLocationAvailable()
 		if (currentLocation == null) {  // first view
 			initCamera()
 		}

@@ -105,6 +105,7 @@ class SpotifyMusicAppControllerTest {
 
 	@After
 	fun tearDown() {
+		controller.createQueueMetadataJob?.cancel()
 		testDispatcher.cleanupTestCoroutines()
 	}
 
@@ -582,6 +583,94 @@ class SpotifyMusicAppControllerTest {
 		assertEquals(mockBitmap, coverArtBitmap)
 	}
 
+	private fun page(offset: Int, count: Int, total: Int = 437) = ListItems(200, offset, total, Array(count) {
+		val uri = "spotify:track:${offset + it}"
+		ListItem(uri, uri, null, uri, null, true, false)
+	})
+
+	@Test
+	fun retryEmptyPageAndKeepOriginalTotal() {
+		playlistCallback.lastValue.onEvent(PlayerContext("a", "A", "", "playlist"))
+		contentCallback.lastValue.onResult(page(0, 200))
+		contentCallback.lastValue.onResult(page(200, 150))
+		contentCallback.lastValue.onResult(page(350, 0, 350))
+		verify(contentApi, times(2)).getChildrenOfItem(any(), eq(200), eq(350))
+		contentCallback.lastValue.onResult(page(350, 87))
+		assertEquals((0 until 437).map { "spotify:track:$it" }, controller.getQueue()?.songs?.map { it.mediaId })
+	}
+
+	@Test
+	fun partialOfflineQueueCanRecoverOnSameContext() {
+		val a = PlayerContext("a", "A", "", "playlist")
+		playlistCallback.lastValue.onEvent(a)
+		contentCallback.lastValue.onResult(page(0, 1, 2))
+		repeat(2) { contentCallback.lastValue.onResult(page(1, 0, 2)) }
+		assertEquals(1, controller.getQueue()?.songs?.size)
+		playlistCallback.lastValue.onEvent(a)
+		contentCallback.lastValue.onResult(page(0, 2, 2))
+		assertEquals(2, controller.getQueue()?.songs?.size)
+	}
+
+	@Test
+	fun offlineReadStopsAfterOneRetryAndIgnoresLateResults() {
+		playlistCallback.lastValue.onEvent(PlayerContext("a", "A", "", "playlist"))
+		val first = contentCallback.lastValue
+		testDispatcher.advanceTimeBy(21000)
+		verify(contentApi, times(2)).getChildrenOfItem(any(), eq(200), eq(0))
+		first.onResult(page(0, 1, 1))
+		assertTrue(controller.getQueue()?.songs.isNullOrEmpty())
+	}
+
+	@Test
+	fun pendingAuthorizationDoesNotReplaceNewContext() = runBlockingTest {
+		playlistCallback.lastValue.onEvent(PlayerContext("a", "A", "", "playlist"))
+		controller.createArtistTopSongsQueueMetadata()
+		controller.createLikedSongsQueueMetadata()
+		verify(webApi, never()).getArtistTopSongs(any(), any())
+		verify(webApi, never()).getLikedSongs(any())
+		contentCallback.lastValue.onResult(page(0, 1, 1))
+		assertEquals("a", controller.getQueue()?.mediaId)
+	}
+
+	@Test
+	fun radioSelectionUsesTrackUri() {
+		val song = MusicMetadata(mediaId = "spotify:track:1", queueId = 1)
+		controller.currentPlayerContext = PlayerContext("spotify:station:artist:a", "A", "", "radio")
+		controller.queueMetadata = QueueMetadata(songs = listOf(song), mediaId = controller.currentPlayerContext.uri)
+		controller.playQueue(song)
+		verify(playerApi).play(song.mediaId)
+		verify(playerApi, never()).skipToIndex(any(), any())
+	}
+
+	@Test
+	fun staleQueueCannotReturnAfterSwitchingAwayAndBack() {
+		val a = PlayerContext("a", "A", "", "playlist")
+		playlistCallback.lastValue.onEvent(a)
+		contentCallback.lastValue.onResult(page(0, 1, 1))
+		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(ListItem("a", "a", ImageUri("old"), "A", "", false, true))))
+		val oldArt = imagesCallback.lastValue
+		playlistCallback.lastValue.onEvent(PlayerContext("b", "B", "", "playlist"))
+		assertNull(controller.getQueue())
+		playlistCallback.lastValue.onEvent(a)
+		contentCallback.lastValue.onResult(page(0, 2, 2))
+		oldArt.onResult(mock())
+		assertEquals(2, controller.getQueue()?.songs?.size)
+		assertNull(controller.getQueue()?.coverArt)
+	}
+
+	@Test
+	fun selectionUsesExactOccurrenceAndNotShuffledIndex() {
+		val duplicate = MusicMetadata(mediaId = "spotify:track:1", queueId = 1)
+		val selected = MusicMetadata(mediaId = "spotify:track:1", queueId = 1)
+		controller.currentPlayerContext = PlayerContext("a", "A", "", "playlist")
+		controller.queueMetadata = QueueMetadata(songs = listOf(duplicate, selected), mediaId = "a")
+		controller.playQueue(selected)
+		verify(playerApi).skipToIndex("a", 1)
+		controller.playerOptions = PlayerOptions(true, Repeat.OFF)
+		controller.playQueue(selected)
+		verify(playerApi).play(selected.mediaId)
+	}
+
 	@Test
 	fun testQueue() {
 		val playerContext = PlayerContext("playlistUri", "title", "subtitle", "playlist")
@@ -606,7 +695,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -656,7 +745,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -699,7 +788,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -754,7 +843,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -816,7 +905,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -872,7 +961,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -924,7 +1013,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -972,7 +1061,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -1026,7 +1115,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -1084,7 +1173,7 @@ class SpotifyMusicAppControllerTest {
 
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		val recentlyPlayedRequestListItem = ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true)
-		val recentlyPlayedListItemResponse = ListItem("queueId", "queueUri", queueImageUri, artistTitle, playerContext.subtitle, false, true)
+		val recentlyPlayedListItemResponse = ListItem("queueId", playerContext.uri, queueImageUri, artistTitle, playerContext.subtitle, false, true)
 		verify(contentApi).getChildrenOfItem(recentlyPlayedRequestListItem, 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(recentlyPlayedListItemResponse)))
 
@@ -1155,7 +1244,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -1211,7 +1300,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -1265,7 +1354,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -1317,7 +1406,7 @@ class SpotifyMusicAppControllerTest {
 
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		val recentlyPlayedRequestListItem = ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true)
-		val recentlyPlayedListItemResponse = ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+		val recentlyPlayedListItemResponse = ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		verify(contentApi).getChildrenOfItem(recentlyPlayedRequestListItem, 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(recentlyPlayedListItemResponse)))
 
@@ -1384,7 +1473,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -1432,7 +1521,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -1471,7 +1560,7 @@ class SpotifyMusicAppControllerTest {
 		val recentlyPlayedUri = "com.spotify.recently-played"
 		verify(contentApi).getChildrenOfItem(ListItem(recentlyPlayedUri, recentlyPlayedUri, null, null, null, false, true), 1, 0)
 		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(
-				ListItem("queueId", "queueUri", queueImageUri, playerContext.title, playerContext.subtitle, false, true)
+				ListItem("queueId", playerContext.uri, queueImageUri, playerContext.title, playerContext.subtitle, false, true)
 		)))
 
 		verify(imagesApi).getImage(queueImageUri, Image.Dimension.THUMBNAIL)
@@ -1488,6 +1577,37 @@ class SpotifyMusicAppControllerTest {
 		assertEquals(1, songs.size)
 		assertNotEquals(null, songs[0].queueId)
 		assertEquals("Title", songs[0].title)
+	}
+
+	@Test
+	fun lateArtworkCannotReplaceNewImageForSameTrack() {
+		fun state(image: String) = PlayerState(Track(Artist("A", "a"), emptyList(), Album("B", "b"),
+				10, "Song", "spotify:track:1", ImageUri(image), false, false), false, 1f, 0,
+				PlayerOptions.DEFAULT, PlayerRestrictions.DEFAULT)
+		spotifyCallback.lastValue.onEvent(state("old"))
+		val old = imagesCallback.lastValue
+		spotifyCallback.lastValue.onEvent(state("new"))
+		val art: Bitmap = mock()
+		imagesCallback.lastValue.onResult(art)
+		old.onResult(mock())
+		assertSame(art, controller.getMetadata()?.coverArt)
+	}
+
+	@Test
+	fun missingTrackClearsMetadata() {
+		controller.currentTrackLibrary = true
+		spotifyCallback.lastValue.onEvent(PlayerState(null, true, 1f, 0, PlayerOptions.DEFAULT, PlayerRestrictions.DEFAULT))
+		assertNull(controller.getMetadata())
+		assertNull(controller.currentTrackLibrary)
+	}
+
+	@Test
+	fun unrelatedRecentlyPlayedItemIsNotQueueArtwork() {
+		playlistCallback.lastValue.onEvent(PlayerContext("a", "A", "", "playlist"))
+		contentCallback.lastValue.onResult(page(0, 1, 1))
+		contentCallback.lastValue.onResult(ListItems(1, 0, 1, arrayOf(ListItem("b", "b", ImageUri("b"), "B", "", false, true))))
+		verifyNoInteractions(imagesApi)
+		assertNull(controller.getQueue()?.coverArt)
 	}
 
 	@Test
@@ -1567,6 +1687,7 @@ class SpotifyMusicAppControllerTest {
 			contentCallback.lastValue.onResult(ListItems(1, 0, 2, arrayOf(
 					ListItem("id", "uri", null, "Favorite", "Subtitle", true, false)
 			)))
+			yield() // let the suspended browse coroutine request its next page
 			// it should check again
 			verify(contentApi).getChildrenOfItem(ListItem("library", "library", null, null, null, false, true), 200, 1)
 			contentCallback.lastValue.onResult(ListItems(200, 1, 2, arrayOf(

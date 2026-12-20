@@ -11,9 +11,6 @@ import io.bimmergestalt.idriveconnectkit.android.IDriveConnectionReceiver
 
 /**
  * Starts the MainService when the car announces a connection
- *
- * On Android Oreo, this won't do anything, because we instead run MainService directly
- * to subscribe IDriveConnectionListener manually
  */
 class CarConnectionListener: BroadcastReceiver() {
 	private val TAG = "CarConnectionListener"
@@ -23,27 +20,11 @@ class CarConnectionListener: BroadcastReceiver() {
 		// car changed connection status
 		Log.i(TAG, "Received car status announcement: ${intent.action}")
 
-		try {
-			if (intent.action == IDriveConnectionReceiver.INTENT_ATTACHED ||
-					intent.action == "me.hufman.androidautoidrive.CarConnectionListener_START") {
-				if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-					// this is a clear signal of car connection, we can confidently startForeground
-					context.startForegroundService(Intent(context, MainService::class.java).setAction(MainService.ACTION_START))
-				} else {
-					context.startService(Intent(context, MainService::class.java).setAction(MainService.ACTION_START))
-				}
-			}
-			if (intent.action == IDriveConnectionReceiver.INTENT_DETACHED ||
-					intent.action == "me.hufman.androidautoidrive.CarConnectionListener_STOP") {
-				if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-					// we have to startForegroundService everywhere
-					context.startForegroundService(Intent(context, MainService::class.java).setAction(MainService.ACTION_STOP))
-				} else {
-					context.startService(Intent(context, MainService::class.java).setAction(MainService.ACTION_STOP))
-				}
-			}
-		} catch (e: Exception) {
-			Log.w(TAG, "Failed to start MainService", e)
+		// A detach is not a user stop. The running service observes the live link
+		// and owns its recovery deadline. Never wake a stopped service for a detach.
+		if (intent.action == IDriveConnectionReceiver.INTENT_ATTACHED ||
+				intent.action == "me.hufman.androidautoidrive.CarConnectionListener_START") {
+			MainService.requestStart(context)
 		}
 	}
 

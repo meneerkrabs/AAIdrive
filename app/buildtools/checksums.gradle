@@ -10,7 +10,7 @@ buildscript {
 }
 
 task "generateApkChecksums" {
-    def packages = fileTree(dir: projectDir, includes: ["**/*.apk"])
+    def packages = fileTree(dir: layout.buildDirectory.dir("outputs/apk"), includes: ["**/*.apk"])
     inputs.files(packages)
     outputs.files(packages.collect { new File(it.absolutePath + ".sha1") } )
 

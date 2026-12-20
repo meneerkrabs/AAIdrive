@@ -1,0 +1,9 @@
+<resources>
+    <string name="drive_start_maps">Start Google Maps op telefoon</string>
+    <string name="drive_enter_address">Vul eerst een bestemming in</string>
+    <string name="drive_start_waze">Waze</string>
+    <string name="drive_start_flitsmeister">Flitsmeister</string>
+    <string name="drive_maps_missing">Navigatie-app niet geïnstalleerd of niet beschikbaar</string>
+    <string name="drive_no_handoff">Kies de bestemming in Flitsmeister. Het adres is niet overgenomen.</string>
+    <string name="drive_maps_hint">Typ hierboven een adres. Schakel meldingen in AAIdrive in en open de actieve route bij Meldingen in iDrive voor live aanwijzingen.</string>
+</resources>

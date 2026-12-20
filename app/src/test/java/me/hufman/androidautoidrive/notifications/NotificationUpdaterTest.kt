@@ -34,6 +34,14 @@ class NotificationUpdaterTest {
 	}
 
 	@Test
+	fun testRemovalKey() {
+		sender.onUpdatedList("removed")
+		listener.onReceive(sentBroadcast.lastValue)
+		verify(receiver).onUpdatedList("removed")
+		verifyNoMoreInteractions(receiver)
+	}
+
+	@Test
 	fun testOnNewNotification() {
 		sender.onNewNotification("test")
 		listener.onReceive(sentBroadcast.lastValue)

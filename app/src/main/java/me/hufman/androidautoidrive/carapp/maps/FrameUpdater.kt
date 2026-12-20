@@ -1,7 +1,5 @@
 package me.hufman.androidautoidrive.carapp.maps
 
-import android.graphics.Bitmap
-import android.media.ImageReader
 import android.os.Handler
 import android.util.Log
 import de.bmw.idrive.BMWRemoting
@@ -12,61 +10,92 @@ interface FrameModeListener {
 	fun onPause()
 }
 
-class FrameUpdater(val display: VirtualDisplayScreenCapture, val modeListener: FrameModeListener?): Runnable {
-	var destination: RHMIModel? = null
-	var isRunning = true
+class FrameUpdater(val display: VirtualDisplayScreenCapture, val modeListener: FrameModeListener?) {
+	@Volatile private var window: Window? = null
 	private var handler: Handler? = null
+	private var stopped = false
 
-	fun start(handler: Handler) {
+	@Synchronized fun start(handler: Handler) {
+		if (stopped || this.handler != null) return
 		this.handler = handler
-		Log.i(TAG, "Starting FrameUpdater thread with handler $handler")
-		display.registerImageListener(ImageReader.OnImageAvailableListener // Called from the UI thread to say a new image is available
-		{
-			// let the car thread consume the image
-			schedule()
-		})
-		schedule()  // check for a first image
+		display.registerImageListener { window?.onImageAvailable() }
+		window?.schedule(0)
 	}
 
-	override fun run() {
-		var bitmap = display.getFrame()
-		if (bitmap != null) {
-			sendImage(bitmap)
-			schedule()  // check if there's another frame ready for us right now
-		} else {
-			// wait for the next frame, unless the callback comes back sooner
-			schedule(1000)
-		}
-	}
-
-	fun schedule(delayMs: Int = 0) {
-		handler?.removeCallbacks(this)   // remove any previously-scheduled invocations
-		handler?.postDelayed(this, delayMs.toLong())
-	}
-
-	fun shutDown() {
-		isRunning = false
+	@Synchronized fun shutDown() {
+		stopped = true
+		window?.cancel()
+		window = null
+		handler = null
 		display.registerImageListener(null)
-		handler?.removeCallbacks(this)
 	}
 
-	fun showWindow(width: Int, height: Int, destination: RHMIModel) {
-		this.destination = destination
+	@Synchronized fun showWindow(width: Int, height: Int, destination: RHMIModel) {
+		if (stopped) return
+		window?.cancel()
 		Log.i(TAG, "Changing map mode to $width x $height")
 		display.changeImageSize(width, height)
+		val next = Window(destination, width, height)
+		window = next
+		// Allow a fresh render first, but also pick up an already buffered image.
+		next.schedule(16, fallback = true)
 		modeListener?.onResume()
 	}
-	fun hideWindow(destination: RHMIModel) {
-		if (this.destination == destination) {
-			this.destination = null
+
+	@Synchronized fun hideWindow(destination: RHMIModel) {
+		if (window?.destination == destination) {
+			window?.cancel()
+			window = null
 			modeListener?.onPause()
 		}
 	}
 
-	private fun sendImage(bitmap: Bitmap) {
-		val imageData = display.compressBitmap(bitmap)
+	// The UI callback only touches the queue lock, never waits for a car write.
+	private inner class Window(val destination: RHMIModel, width: Int, height: Int): Runnable {
+		private val intervalMs = when {
+			width.toLong() * height >= 400_000 -> 150L
+			width.toLong() * height >= 100_000 -> 80L
+			else -> 40L
+		}
+		private var pending = false
+		private var cancelled = false
+
+		@Synchronized fun onImageAvailable() {
+			if (!pending) schedule(0)
+		}
+
+		@Synchronized fun schedule(delayMs: Long, fallback: Boolean = false) {
+			if (cancelled) return
+			val target = handler ?: return
+			target.removeCallbacks(this)
+			pending = target.postDelayed(this, delayMs) && !fallback
+		}
+
+		@Synchronized fun cancel() {
+			cancelled = true
+			handler?.removeCallbacks(this)
+		}
+
+		override fun run() {
+			synchronized(this) {
+				if (cancelled) return
+				pending = false
+			}
+			val bitmap = display.getFrame() ?: return // wait for the next notification
+			if (window !== this) return
+			val data = display.compressBitmap(bitmap)
+			synchronized(this@FrameUpdater) {
+				if (window !== this) return
+				sendImage(destination, data)
+			}
+			// Pace from completion, not enqueue time. Budget 256 bytes/ms of image data.
+			val transferMs = (data.size + 255L) / 256
+			schedule(maxOf(intervalMs, transferMs))
+		}
+	}
+
+	private fun sendImage(destination: RHMIModel, imageData: ByteArray) {
 		try {
-			val destination = this.destination
 			if (destination is RHMIModel.RaImageModel) {
 				destination.value = imageData
 			} else if (destination is RHMIModel.RaListModel) {

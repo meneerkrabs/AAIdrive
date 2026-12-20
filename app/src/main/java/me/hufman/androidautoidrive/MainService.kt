@@ -26,6 +26,9 @@ import me.hufman.androidautoidrive.carapp.carinfo.CarInformationDiscoveryService
 import me.hufman.androidautoidrive.cds.CDSEventHandler
 import me.hufman.androidautoidrive.cds.CDSVehicleLanguage
 import me.hufman.androidautoidrive.connections.BtStatus
+import me.hufman.androidautoidrive.connections.ConnectionRecovery
+import me.hufman.androidautoidrive.connections.ConnectionRecovery.Command
+import androidx.core.content.ContextCompat
 import me.hufman.androidautoidrive.phoneui.DonationRequest
 import me.hufman.androidautoidrive.phoneui.NavHostActivity
 import java.util.*
@@ -34,8 +37,21 @@ class MainService: Service() {
 	companion object {
 		const val TAG = "MainService"
 
-		const val ACTION_START = "me.hufman.androidautoidrive.MainService.start"
-		const val ACTION_STOP = "me.hufman.androidautoidrive.MainService.stop"
+		const val ACTION_START = ConnectionRecovery.ACTION_START
+		const val ACTION_STOP = ConnectionRecovery.ACTION_STOP
+
+		fun requestStart(context: Context) {
+			val intent = Intent(context, MainService::class.java).setAction(ACTION_START)
+					.putExtra(EXTRA_FOREGROUND, true)
+			try {
+				ContextCompat.startForegroundService(context, intent)
+			} catch (e: IllegalStateException) {
+				// Android can deny a background launch. Wait for another real connection event.
+				Log.w(TAG, "MainService start not allowed", e)
+			} catch (e: SecurityException) {
+				Log.w(TAG, "Missing permission to start MainService", e)
+			}
+		}
 		const val ACTION_SERVICE_MODULE = "me.hufman.androidautoidrive.carconnection.service"
 		const val EXTRA_FOREGROUND = "EXTRA_FOREGROUND"
 
@@ -76,32 +92,35 @@ class MainService: Service() {
 
 	// shut down probing after a timeout
 	val handler = Handler(Looper.getMainLooper())
-	var shutdownDeferredOnce = false        // whether we rescheduled shutdown after noticing Bluetooth still connected
-	val shutdownTimeout = Runnable {
-		if (!iDriveConnectionReceiver.isConnected || !securityAccess.isConnected()) {
-			if (btStatus.isBTConnected && !shutdownDeferredOnce) {
-				shutdownDeferredOnce = true
+	private val recovery = ConnectionRecovery()
+	private val shutdownTimeout = object: Runnable {
+		override fun run() {
+			if (!recovery.probing) return
+			val ready = iDriveConnectionReceiver.isConnected && securityAccess.isConnected()
+			if (ready) combinedCallback()
+			if (!recovery.probing) return
+			if (recovery.extendProbe(btStatus.value.isBTConnected)) {
 				scheduleShutdownTimeout()
+			} else if (recovery.allowDebounce(ready)) {
+				handler.postDelayed(this, STARTUP_DEBOUNCE.toLong())
 			} else {
-				stopSelf()
+				stopRecovery()
 			}
 		}
 	}
 
-	// triggers repeated BLUETOOTH_UUID responses to the Connected app
-	// which should trigger it to connect to the car
-	val btStatus by lazy { BtStatus(applicationContext, {}).apply { register() } }
-	val btfetchUuidsWithSdp: Runnable by lazy { Runnable {
-		handler.removeCallbacks(btfetchUuidsWithSdp)
-		if (!iDriveConnectionReceiver.isConnected) {
-			btStatus.fetchUuidsWithSdp()
-
-			// schedule as long as the car is connected
-			if (btStatus.isA2dpConnected) {
-				handler.postDelayed(btfetchUuidsWithSdp, 5000)
+	private val btStatus = lazy { BtStatus(applicationContext, {}).apply { register() } }
+	private val retryConnection = object: Runnable {
+		override fun run() {
+			if (!recovery.probing) return
+			if (!securityAccess.isConnected()) securityAccess.connect()
+			// UUID responses prompt the Connected app to establish its tunnel.
+			if (!iDriveConnectionReceiver.isConnected && btStatus.value.isA2dpConnected) {
+				btStatus.value.fetchUuidsWithSdp()
 			}
+			handler.postDelayed(this, 5000)
 		}
-	} }
+	}
 
 	override fun onCreate() {
 		super.onCreate()
@@ -134,28 +153,44 @@ class MainService: Service() {
 	}
 
 	override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-		AppSettings.loadSettings(applicationContext)
-		if (AppSettings[AppSettings.KEYS.ENABLED_ANALYTICS].toBoolean()) {
-			Analytics.init(applicationContext)
+		val command = recovery.command(intent?.let { it.action.orEmpty() })
+		if (command == Command.STOP || !recovery.running) {
+			stopRecovery()
+			return START_NOT_STICKY
 		}
 
-		// show the notification, so we can be startForegroundService'd
+		// Promote before analytics, subscriptions or connection work.
 		createNotificationChannel()
-		startServiceNotification(iDriveConnectionReceiver.brand,
+		if (!startServiceNotification(iDriveConnectionReceiver.brand,
 				ChassisCode.fromCode(carInformationObserver.capabilities["vehicle.type"] ?: "Unknown"),
-				true)
+				true)) return START_NOT_STICKY
 
-		val action = intent?.action ?: ""
-		if (action == ACTION_START) {
+		if (command == Command.START) {
+			AppSettings.loadSettings(applicationContext)
+			if (AppSettings[AppSettings.KEYS.ENABLED_ANALYTICS].toBoolean()) {
+				Analytics.init(applicationContext)
+			}
 			handleActionStart()
-		} else if (action == ACTION_STOP) {
-			handleActionStop()
-			stopSelf()
+		} else if (command == Command.REFRESH) {
+			combinedCallback()
 		}
-		return START_STICKY
+		return if (recovery.running) START_STICKY else START_NOT_STICKY
+	}
+
+	override fun onTimeout(startId: Int, fgsType: Int) {
+		// Android 15 limits dataSync time across the entire app.
+		stopRecovery()
+	}
+
+	private fun stopRecovery() {
+		recovery.stop()
+		handler.removeCallbacksAndMessages(null)
+		stopSelf()
 	}
 
 	override fun onDestroy() {
+		recovery.stop()
+		handler.removeCallbacksAndMessages(null)
 		handleActionStop()
 		// undo one time things
 		carInformationObserver.cdsData.removeEventHandler(CDS.VEHICLE.LANGUAGE, cdsObserver)
@@ -170,7 +205,8 @@ class MainService: Service() {
 		appSettings.callback = null
 
 		carProberThread?.quitSafely()
-		btStatus.unregister()
+		if (securityServiceThread.isAlive) securityServiceThread.quitSafely()
+		if (btStatus.isInitialized()) btStatus.value.unregister()
 
 		backgroundInterruptionDetection.stop()
 
@@ -184,11 +220,11 @@ class MainService: Service() {
 	 */
 	private fun handleActionStart() {
 		Log.i(TAG, "Starting up service $this")
-		// try connecting to the security service
+		// SecurityServiceThread connects in onLooperPrepared. Only retries need
+		// an explicit connect, and those are owned by the recovery handler.
 		if (!securityServiceThread.isAlive) {
 			securityServiceThread.start()
 		}
-		securityServiceThread.connect()
 		// start up car connection listener
 		announceCarAPI()
 		iDriveConnectionReceiver.subscribe(applicationContext)
@@ -234,7 +270,7 @@ class MainService: Service() {
 		}
 	}
 
-	private fun startServiceNotification(brand: String?, chassisCode: ChassisCode?, force: Boolean) {
+	private fun startServiceNotification(brand: String?, chassisCode: ChassisCode?, force: Boolean): Boolean {
 		val notifyIntent = Intent(applicationContext, NavHostActivity::class.java).apply {
 			flags = Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK
 		}
@@ -271,34 +307,40 @@ class MainService: Service() {
 				this.foregroundNotification?.extras?.getCharSequence(Notification.EXTRA_TEXT) !=
 				foregroundNotification.extras?.getCharSequence(Notification.EXTRA_TEXT)) {
 			Log.i(TAG, "Creating foreground notification")
-			startForegroundService(ONGOING_NOTIFICATION_ID, foregroundNotification)
-
+			try {
+				if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+					// Use one type: adding dataSync also subjects connected drives to its quota.
+					val type = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+							PermissionChecker.checkSelfPermission(this, android.Manifest.permission.BLUETOOTH_CONNECT) == PermissionChecker.PERMISSION_GRANTED) {
+						ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+					} else {
+						ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+					}
+					startForeground(ONGOING_NOTIFICATION_ID, foregroundNotification, type)
+				} else {
+					startForeground(ONGOING_NOTIFICATION_ID, foregroundNotification)
+				}
+			} catch (e: RuntimeException) {
+				Log.e(TAG, "Failed to startForeground", e)
+				stopRecovery()
+				return false
+			}
 			this.foregroundNotification = foregroundNotification
 		}
-	}
-
-	fun startForegroundService(id: Int, notification: Notification) {
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-			val bluetoothFlag = if (PermissionChecker.checkSelfPermission(this, android.Manifest.permission.BLUETOOTH_CONNECT) == PermissionChecker.PERMISSION_GRANTED) {
-				ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE } else { 0 }
-			val flags = bluetoothFlag + ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-			try {
-				super.startForeground(id, notification, flags)
-			} catch (e: Exception) {
-				Log.e(TAG, "Failed to startForeground", e)
-				stopSelf()      // not allowed at this time, for some reason
-			}
-		} else {
-			super.startForeground(id, notification)
-		}
+		return true
 	}
 
 	fun combinedCallback() {
+		// Serialize worker callbacks with service commands, retries and shutdown.
+		if (Looper.myLooper() != Looper.getMainLooper()) {
+			handler.post(combinedCallbackRunnable)
+			return
+		}
+		if (!recovery.running) return
 		synchronized(MainService::class.java) {
-			handler.removeCallbacks(shutdownTimeout)
-			startServiceNotification(iDriveConnectionReceiver.brand,
+			if (!startServiceNotification(iDriveConnectionReceiver.brand,
 					ChassisCode.fromCode(carInformationObserver.capabilities["vehicle.type"] ?: "Unknown"),
-					false)
+					false)) return
 			if (iDriveConnectionReceiver.isConnected && securityAccess.isConnected()) {
 				// make sure we are subscribed for an instance id
 				if ((iDriveConnectionReceiver.instanceId ?: -1) <= 0) {
@@ -316,6 +358,9 @@ class MainService: Service() {
 					return
 				}
 
+				recovery.connected()
+				handler.removeCallbacks(shutdownTimeout)
+				handler.removeCallbacks(retryConnection)
 				AppSettings.loadSettings(applicationContext)
 
 				// set the car app languages
@@ -358,9 +403,11 @@ class MainService: Service() {
 					DonationRequest(this).countUsage()
 				}
 				connectionTime = null
-				stopCarApps()
-				scheduleShutdownTimeout()
-				handler.post(btfetchUuidsWithSdp)
+				if (recovery.beginProbe()) {
+					stopCarApps()
+					scheduleShutdownTimeout()
+					handler.postDelayed(retryConnection, 5000)
+				}
 			}
 			carInformationUpdater.connectionBrand = iDriveConnectionReceiver.brand
 			carInformationUpdater.isConnected = iDriveConnectionReceiver.isConnected && securityAccess.isConnected()
@@ -368,7 +415,7 @@ class MainService: Service() {
 	}
 
 	fun scheduleShutdownTimeout() {
-		val timeout = if (btStatus.isBTConnected) CONNECTED_PROBE_TIMEOUT else DISCONNECTED_PROBE_TIMEOUT
+		val timeout = if (btStatus.value.isBTConnected) CONNECTED_PROBE_TIMEOUT else DISCONNECTED_PROBE_TIMEOUT
 		handler.removeCallbacks(shutdownTimeout)
 		handler.postDelayed(shutdownTimeout, timeout)
 	}

@@ -1,5 +1,38 @@
-AAIdrive
-========
+# AAIdrive+ for BMW and MINI
+
+Independent community fork of [BimmerGestalt/AAIdrive](https://github.com/BimmerGestalt/AAIdrive). Uses Connected Apps, **not Android Auto projection**. No affiliation with the upstream maintainer, BMW, MINI or Google. AI-assisted changes belong to this fork only. Please [report fork issues here](https://github.com/meneerkrabs/AAIdrive/issues), not upstream.
+
+[Build or download the APK](https://github.com/meneerkrabs/AAIdrive/actions/workflows/drive-apk.yml) · [Upstream issues and remaining tests](docs/fork-status.md)
+
+### Try the phone navigation build
+
+1. Open a successful **Build AAIdrive+ APK** run, download `AAIdrive-plus-debug` under Artifacts and extract the ZIP. GitHub may require sign-in. Verify the SHA-256 against `SHA256SUMS`.
+2. This is a debug-signed test build. It shares the original package name and cannot update a differently signed install. A new CI run can use a different debug key. Prefer a separate test device. Removing an existing installation deletes local app data.
+3. While parked, set up the supported My BMW or MINI connection. In AAIdrive, enable Notifications and grant notification access only if you want to display them in the car. Other messages can be visible to passengers too.
+4. Open **Navigation**. Enter an address or coordinates and choose **Google Maps**, **Waze** or **Flitsmeister** on the phone. Check the destination before driving. Flitsmeister uses an Android `geo:` request if supported; otherwise it opens without a destination. Each provider handles its own route, traffic, audio and account requirements.
+5. Open **Notifications** in iDrive. Supported navigation-category messages are pinned and refreshed without repeated alert sounds. The content depends on what the installed app actually publishes. Stop the route and check that its item disappears. There is no live screen mirror, speed-camera database, or control of a third-party app through the rotary knob.
+
+The default `nomap` build has no bundled map SDK or analytics. No Maps or Mapbox key is required. Spotify developer features require a configured client; the public build includes no credentials. Optional Mapbox code adds an estimated next turn, remaining distance and ETA to its own route, **not** to Google Maps or Waze. It requires a separate build, an access token and road validation.
+
+### Build locally
+
+From a normal Git clone with tags, JDK 17, Android SDK 35, `wget` and `sha256sum` (macOS: `shasum -a 256`):
+
+```sh
+bash -e .github/actions/download-externals-action/download.sh
+(cd external && sha256sum --check dependencies.sha256)
+export AndroidAutoIdrive_SpotifyApiKey=unset
+./gradlew :app:assembleNomapNonalyticsFullDebug
+./gradlew :app:testNomapNonalyticsFullDebugUnitTest
+```
+
+Find the APK under `app/build/outputs/apk/nomapNonalyticsFull/debug/`. The public workflow builds this variant, verifies its signature and uploads it, then runs tests and checks optional map compilation. Do not rely on an artifact from a failed run. Upstream publishing workflows are archived, not active.
+
+---
+
+## Original upstream README
+
+The release badges, Play Store links, developer policy and maintenance statements below describe upstream, not this fork.
 
 [![Build Status](https://img.shields.io/github/actions/workflow/status/BimmerGestalt/AAIdrive/android-build.yml?branch=main)](https://github.com/BimmerGestalt/AAIdrive/actions?query=workflow%3Abuild)
 [![Code Coverage](https://img.shields.io/codecov/c/gh/BimmerGestalt/AAIdrive/main.svg)](https://codecov.io/gh/BimmerGestalt/AAIdrive)

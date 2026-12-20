@@ -71,6 +71,7 @@
         </intent>
         <!-- Check for the Xiaomi Calendar -->
         <package android:name="com.xiaomi.calendar" />
+        <package android:name="nl.flitsmeister" />
     </queries>
 
     <application

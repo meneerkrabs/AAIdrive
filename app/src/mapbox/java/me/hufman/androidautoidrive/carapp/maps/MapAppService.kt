@@ -53,6 +53,7 @@ class MapAppService: CarAppService() {
 	}
 
 	override fun onCarStop() {
+		mapController?.stopNavigation()
 		mapAppMode?.currentNavDestination = null
 
 		// shut down maps functionality right away

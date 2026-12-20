@@ -53,19 +53,6 @@ class A2DPBroadcastReceiver: BroadcastReceiver() {
 
 	fun startMainService(context: Context) {
 		Log.i(TAG, "Starting the service because of a Bluetooth car connection")
-		val intent = Intent(context, MainService::class.java)
-				.setAction(MainService.ACTION_START)
-				.putExtra(MainService.EXTRA_FOREGROUND, true)
-
-		// if we are in a background mode, we need to startForegroundService
-		try {
-			if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
-				context.startForegroundService(intent)
-			} else {
-				context.startService(intent)
-			}
-		} catch (e: Exception) {
-			Log.w(TAG, "Failed to start MainService", e)
-		}
+		MainService.requestStart(context)
 	}
 }

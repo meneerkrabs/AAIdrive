@@ -1,6 +1,7 @@
 package me.hufman.androidautoidrive
 
 import android.location.Address
+import kotlinx.coroutines.runBlocking
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.mockito.kotlin.*
 import me.hufman.androidautoidrive.carapp.navigation.AddressSearcher
@@ -25,12 +26,12 @@ class NavigationParserTest {
 	}
 
 	@Test
-	fun testParseUrl() {
+	fun testParseUrl() = runBlocking {
 		Assert.assertNull(parser.parseUrl("smtp:lol"))
 	}
 
 	@Test
-	fun testParseGeo() {
+	fun testParseGeo() = runBlocking {
 		val invalid = "geo:abc"
 		val incorrect = parser.parseUrl(invalid)
 		Assert.assertNull(incorrect)
@@ -74,7 +75,7 @@ class NavigationParserTest {
 			on { postalCode } doReturn "95126"
 			on { countryCode } doReturn "US"
 		}
-		whenever(addressSearcher.search(any())) doReturn addressResult
+		whenever(addressSearcher.searchAsync(any())) doReturn addressResult
 
 		val geoAddress = "geo:0,0?q=1970+Naglee+Ave+San+Jose,+CA+95126"
 		val addressParsed = parser.parseUrl(geoAddress)
@@ -84,7 +85,7 @@ class NavigationParserTest {
 		Assert.assertEquals(addressResult.toString(), addressWhitespaceParsed.toString())
 
 		// unknown address
-		whenever(addressSearcher.search(any())) doReturn null
+		whenever(addressSearcher.searchAsync(any())) doReturn null
 		val empty = parser.parseUrl("geo:0,0?q=")
 		Assert.assertNull(empty)
 		val unknown = parser.parseUrl("geo:0,0?q=missingLocation")
@@ -93,7 +94,7 @@ class NavigationParserTest {
 	}
 
 	@Test
-	fun testParsePlusCode() {
+	fun testParsePlusCode() = runBlocking {
 		val addressResult = Address(Locale.ROOT).apply {
 			latitude = 37.7899375
 			longitude = -122.3900625
@@ -114,7 +115,7 @@ class NavigationParserTest {
 		val googleOlc = parser.parseUrl("https://www.google.com/maps/dir//849VQJQ5+XX")
 		Assert.assertEquals(addressResult.toString(), googleOlc.toString())
 
-		whenever(addressSearcher.search(eq("San Francisco"))) doReturn addressResult
+		whenever(addressSearcher.searchAsync(eq("San Francisco"))) doReturn addressResult
 		val canParseShort = parser.parseUrl("https://plus.codes/QJQ5+XX,San%20Francisco")
 		Assert.assertEquals(addressResult.toString(), canParseShort.toString())
 
@@ -123,7 +124,7 @@ class NavigationParserTest {
 	}
 
 	@Test
-	fun testParseGoogle() {
+	fun testParseGoogle() = runBlocking {
 		val correctAnswer = Address(Locale.ROOT).apply {
 			latitude = 47.5951518
 			longitude = -122.3316393
@@ -166,7 +167,7 @@ class NavigationParserTest {
 	}
 
 	@Test
-	fun testParseGoogleQueries() {
+	fun testParseGoogleQueries() = runBlocking {
 		// without a valid address searcher
 		val emptyAddress = "http://maps.google.com/maps?q=1970+Naglee+Ave+San+Jose,+CA+95126&ie=UTF8"
 		Assert.assertNull(parser.parseUrl(emptyAddress))
@@ -181,7 +182,7 @@ class NavigationParserTest {
 			on { postalCode } doReturn "95126"
 			on { countryCode } doReturn "US"
 		}
-		whenever(addressSearcher.search(eq("1970 Naglee Ave San Jose, CA 95126"))) doReturn addressResult
+		whenever(addressSearcher.searchAsync(eq("1970 Naglee Ave San Jose, CA 95126"))) doReturn addressResult
 
 		val zanotto = "http://maps.google.com/maps?q=1970+Naglee+Ave+San+Jose,+CA+95126&ie=UTF8"
 		Assert.assertEquals(addressResult, parser.parseUrl(zanotto))
@@ -212,7 +213,7 @@ class NavigationParserTest {
 	}
 
 	@Test
-	fun testGoogleRedirect() {
+	fun testGoogleRedirect() = runBlocking {
 		val correctAnswer = Address(Locale.ROOT).apply {
 			latitude = 47.5951518
 			longitude = -122.3316393

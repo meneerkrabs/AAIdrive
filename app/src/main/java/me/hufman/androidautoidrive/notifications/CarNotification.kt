@@ -14,7 +14,8 @@ class CarNotification(val packageName: String, val key: String,     // main iden
                       val appIcon: Drawable?,       // the icon next to the app name in Details
                       val sidePicture: Drawable?,   // an optional picture next to the title
                       val picture: Drawable?, val pictureUri: String?,    // a full picture
-                      val soundUri: Uri?            // any custom audio clip
+                      val soundUri: Uri?,           // any custom audio clip
+                      val isNavigation: Boolean = false
 ) {
 	data class Action(val name: CharSequence, val supportsReply: Boolean, val suggestedReplies: List<CharSequence>) {
 		companion object {
@@ -46,6 +47,7 @@ class CarNotification(val packageName: String, val key: String,     // main iden
 		if (key != other.key) return false
 		if (title != other.title) return false
 		if (text != other.text) return false
+		if (isNavigation != other.isNavigation) return false
 
 		return true
 	}
@@ -67,6 +69,7 @@ class CarNotification(val packageName: String, val key: String,     // main iden
 		result = 31 * result + key.hashCode()
 		result = 31 * result + title.hashCode()
 		result = 31 * result + text.hashCode()
+		result = 31 * result + isNavigation.hashCode()
 		return result
 	}
 }

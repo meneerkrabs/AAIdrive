@@ -2,41 +2,38 @@ package me.hufman.androidautoidrive.maps
 
 import android.content.Context
 import android.location.Address
-import android.location.Geocoder
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.Deferred
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.*
 import me.hufman.androidautoidrive.CarInformation
-import java.io.IOException
+import me.hufman.androidautoidrive.carapp.navigation.AndroidGeocoderSearcher
 
 fun Address.addressLines(): List<String> {
-	return (0..this.maxAddressLineIndex).map { i ->
-		this.getAddressLine(i)
-	}
+	return (0..maxAddressLineIndex).mapNotNull { getAddressLine(it) }
 }
-class AddressPlaceSearch(val geocoder: Geocoder, private val locationProvider: CarLocationProvider): MapPlaceSearch {
+
+class AddressPlaceSearch(private val searcher: AndroidGeocoderSearcher, private val locationProvider: CarLocationProvider,
+                         private val scope: CoroutineScope): MapPlaceSearch {
 	companion object {
 		fun getInstance(context: Context): AddressPlaceSearch {
-			return AddressPlaceSearch(Geocoder(context), CdsLocationProvider(CarInformation.cachedCdsData, false))
+			val scope = (context as? LifecycleOwner)?.lifecycleScope ?: CoroutineScope(SupervisorJob() + Dispatchers.IO)
+			return AddressPlaceSearch(AndroidGeocoderSearcher(context.applicationContext),
+					CdsLocationProvider(CarInformation.cachedCdsData, false), scope)
 		}
 	}
 
-	override fun searchLocationsAsync(query: String): Deferred<List<MapResult>> {
-		val results = CompletableDeferred<List<MapResult>>()
-		try {
-			val currentLocation = locationProvider.currentLocation?.let {
-				LatLong(it.latitude, it.longitude)
-			}
-			val searchResults = geocoder.getFromLocationName(query, 5) ?: emptyList()
-			results.complete(searchResults.map {
-				val name = if (!it.getAddressLine(0).startsWith(it.featureName)) { it.featureName } else { "" }
-				val placeLocation = LatLong(it.latitude, it.longitude)
-				MapResult(it.url ?: "", name, it.addressLines().joinToString(", "),
-				placeLocation, currentLocation?.distanceFrom(placeLocation)?.toFloat())
-			})
-		} catch (e: IOException) {
-			results.complete(emptyList())
+	override fun searchLocationsAsync(query: String): Deferred<List<MapResult>> = scope.async(Dispatchers.IO) {
+		val currentLocation = locationProvider.currentLocation?.let {
+			LatLong(it.latitude, it.longitude)
 		}
-		return results
+		searcher.searchAll(query, 5).map {
+			val lines = it.addressLines()
+			val feature = it.featureName.orEmpty()
+			val name = if (lines.firstOrNull()?.startsWith(feature) == true) "" else feature
+			val placeLocation = LatLong(it.latitude, it.longitude)
+			MapResult(it.url ?: "", name, lines.joinToString(", "),
+					placeLocation, currentLocation?.distanceFrom(placeLocation)?.toFloat())
+		}
 	}
 
 	override fun resultInformationAsync(resultId: String): Deferred<MapResult?> {

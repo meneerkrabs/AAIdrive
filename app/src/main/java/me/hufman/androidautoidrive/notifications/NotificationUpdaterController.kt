@@ -11,7 +11,7 @@ import androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
 
 interface NotificationUpdaterController {
 	/** Notify that the list has changed */
-	fun onUpdatedList()
+	fun onUpdatedList(removedKey: String? = null)
 	/** Notify that this notification is new */
 	fun onNewNotification(key: String)
 }
@@ -24,10 +24,11 @@ class NotificationUpdaterControllerIntent(val context: Context): NotificationUpd
 		private const val EXTRA_NOTIFICATION = "me.hufman.androidautoidrive.carapp.notifications.PhoneNotifications.EXTRA_NOTIFICATION"
 	}
 
-	override fun onUpdatedList() {
+	override fun onUpdatedList(removedKey: String?) {
 		Log.i(NotificationListenerServiceImpl.TAG, "Sending notification list to the car thread")
 		val intent = Intent(INTENT_UPDATE_NOTIFICATIONS)
 				.setPackage(context.packageName)
+		if (removedKey != null) intent.putExtra(EXTRA_NOTIFICATION, removedKey)
 		context.sendBroadcast(intent)
 	}
 	override fun onNewNotification(key: String) {
@@ -50,7 +51,7 @@ class NotificationUpdaterControllerIntent(val context: Context): NotificationUpd
 				receiver.onNewNotification(notificationKey)
 			}
 			if (intent.action == INTENT_UPDATE_NOTIFICATIONS) {
-				receiver.onUpdatedList()
+				receiver.onUpdatedList(intent.getStringExtra(EXTRA_NOTIFICATION))
 			}
 		}
 	}

@@ -146,6 +146,22 @@
                 android:textStyle="bold"
                 android:text="@string/lbl_support_thanks" />
     
+            <View style="@style/Divider"
+                android:layout_marginBottom="@dimen/pane_vertical_margin"/>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/diagnostics_description" />
+
+            <Button
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="center"
+                android:layout_marginBottom="@dimen/pane_vertical_margin"
+                android:text="@string/diagnostics_preview"
+                android:onClick="@{controller::onClickDiagnostics}" />
+
             <!-- push the footer to the bottom -->
             <View android:layout_width="match_parent"
                 android:layout_height="0dp"

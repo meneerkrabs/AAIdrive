@@ -75,14 +75,17 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 	 * songs and podcasts. Local tracks are not supported.
 	 */
 	suspend fun getPlaylistSongs(spotifyAppController: SpotifyAppController, playlistUri: String): List<SpotifyMusicMetadata>? = executeApiCall("Failed to get songs from playlist $playlistUri") {
-		if (webApi == null) {
-			return@executeApiCall emptyList()
-		}
-
-		val songs: ArrayList<SpotifyMusicMetadata> = ArrayList()
-
-		var pagedSongs = webApi?.playlists?.getPlaylistTracks(playlistUri, 50, 0, Market.FROM_TOKEN)
-		while(pagedSongs != null) {
+		val playlists = webApi?.playlists ?: return@executeApiCall emptyList()
+		val songs = ArrayList<SpotifyMusicMetadata>()
+		var offset = 0
+		var total = 0
+		var pagedSongs = playlists.getPlaylistTracks(playlistUri, 50, offset, Market.FROM_TOKEN)
+		while (true) {
+			total = maxOf(total, pagedSongs.total)
+			// A stalled page must fall back to App Remote, not publish a truncated Web queue.
+			if (total > offset && (pagedSongs.offset != offset || pagedSongs.items.isEmpty())) {
+				return@executeApiCall null
+			}
 			pagedSongs.items.forEach { playlistTrack ->
 				val track = playlistTrack.track?.asTrack
 				if (track != null && track.isPlayable) {
@@ -94,7 +97,12 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 					songs.add(createSpotifyMusicMetadataFromPodcastEpisodeTrack(episodeTrack, spotifyAppController))
 				}
 			}
-			pagedSongs = pagedSongs.getNext()
+			// Offset counts raw entries, including local and unavailable tracks.
+			offset += pagedSongs.items.size
+			if (total > 0 && offset >= total) break
+			pagedSongs = pagedSongs.getNext() ?: if (offset < total) {
+				playlists.getPlaylistTracks(playlistUri, 50, offset, Market.FROM_TOKEN)
+			} else break
 		}
 
 		return@executeApiCall songs
@@ -313,13 +321,11 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 		} catch (e: SpotifyException.AuthenticationException) {
 			Log.e(TAG, errorMessage + " due to authentication error with the message: ${e.message}")
 			deauthorizeWebApiSession(e)
+		} catch (e: kotlinx.coroutines.CancellationException) {
+			throw e
 		} catch (e: Exception) {
-			if (e.message?.contains("Status Code 403") == true) {
-				Log.e(TAG, errorMessage + " due to unauthorized error with the message: ${e.message}")
-				deauthorizeWebApiSession(e)
-			} else {
-				Log.e(TAG, errorMessage + " due to exception with the message: ${e.message}")
-			}
+			// A forbidden resource or network outage does not invalidate the user's session.
+			Log.e(TAG, "$errorMessage: ${e.javaClass.simpleName}")
 		}
 		return null
 	}
@@ -488,6 +494,7 @@ class SpotifyWebApi private constructor(val context: Context, val appSettings: M
 		if (instanceCount == 0) {
 			Log.d(TAG, "All instances of SpotifyWebApi disconnected. Shutting down Web API")
 			webApi?.shutdown()
+			webApi = null
 			isUsingSpotify = false
 			clearPendingQueueMetadataCreate()
 		}

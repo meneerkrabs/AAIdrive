@@ -1,0 +1,50 @@
+name: Build AAIdrive+ APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: apk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    if: github.repository == 'meneerkrabs/AAIdrive'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      AndroidAutoIdrive_SpotifyApiKey: 'unset'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Fetch and verify upstream build inputs
+        run: |
+          bash -e .github/actions/download-externals-action/download.sh
+          (cd external && sha256sum --check dependencies.sha256)
+      - name: Assemble non-analytics phone navigation APK
+        run: ./gradlew --no-daemon --max-workers=2 :app:assembleNomapNonalyticsFullDebug
+      - name: Check signature and calculate checksum
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp app/build/outputs/apk/nomapNonalyticsFull/debug/*.apk dist/AAIdrive-plus-nomap-nonalytics-debug.apk
+          cd dist
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose ./*.apk
+          sha256sum ./*.apk | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AAIdrive-plus-debug
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+      - name: Run unit tests and compile optional maps
+        run: ./gradlew --no-daemon --max-workers=2 :app:testNomapNonalyticsFullDebugUnitTest :app:compileMapboxNonalyticsFullDebugKotlin :app:compileGmapNonalyticsFullDebugKotlin

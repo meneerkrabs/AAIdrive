@@ -366,7 +366,7 @@ class NotificationApp(val iDriveConnectionStatus: IDriveConnectionStatus, val se
 		}
 
 		fun onNotification(sbn: CarNotification) {
-			Log.i(TAG, "Received a new notification to show in the car: $sbn")
+			if (sbn.isNavigation) return // a queued alert may now refer to a live guidance update
 
 			// only show if we haven't popped it before
 			val alreadyShown = readHistory.contains(sbn)
@@ -403,7 +403,7 @@ class NotificationApp(val iDriveConnectionStatus: IDriveConnectionStatus, val se
 			}
 		}
 
-		override fun onUpdatedList() {
+		override fun onUpdatedList(removedKey: String?) {
 			Log.i(TAG, "Received a list of new notifications to show")
 			viewList.gentlyUpdateNotificationList()
 
@@ -411,16 +411,18 @@ class NotificationApp(val iDriveConnectionStatus: IDriveConnectionStatus, val se
 
 			// clear out any popped notifications that don't exist anymore
 			val currentNotifications = NotificationsState.cloneNotifications()
-			readHistory.retainAll(currentNotifications)
+			// The shared list may already contain an identical repost by the time we receive removal.
+			readHistory.retainAll(currentNotifications.filterNot { it.key == removedKey })
 
 			// if the notification we popped up disappeared, clear the popup
-			if (currentNotifications.find { it.key == viewPopup.currentNotification?.key } == null) {
+			val popup = viewPopup.currentNotification
+			if (popup != null && currentNotifications.none { it.key == popup.key && !it.isNavigation }) {
 				viewPopup.hideNotification()
 			}
 
-			// cancel the notification readout if it goes away
+			// A list refresh alone must not interrupt unrelated audio.
 			val currentReadout = readoutInteractions.currentNotification
-			if (currentNotifications.find { it.key == currentReadout?.key } == null) {
+			if (currentReadout != null && currentNotifications.none { it.key == currentReadout.key }) {
 				readoutInteractions.cancel()
 			}
 

@@ -200,14 +200,18 @@ class RHMIApplicationEtchBackgroundTest {
 		// wait for pending data to finish before the triggerEvent finishes
 		// many little updates to the list shouldn't cause problems
 		subject.setModel(35, "Name")
+		// Acknowledge prior list writes, leaving the last one pending. Otherwise the test
+		// measures two one-second RPC timeout paths before even starting the focus check.
 		subject.setModel(7, BMWRemoting.RHMIDataTable(emptyArray(), false, 0, 1, 1, 0, 1, 1))
+		pendingSetData[1].message(null, Message(ValueFactoryBMWRemoting._mt_de_bmw_idrive_BMWRemoting__result_rhmi_setData, ValueFactoryBMWRemoting("")))
 		subject.setModel(7, BMWRemoting.RHMIDataTable(emptyArray(), false, 0, 1, 5, 0, 1, 1))
+		pendingSetData[2].message(null, Message(ValueFactoryBMWRemoting._mt_de_bmw_idrive_BMWRemoting__result_rhmi_setData, ValueFactoryBMWRemoting("")))
 		subject.setModel(7, BMWRemoting.RHMIDataTable(emptyArray(), false, 3, 2, 5, 0, 1, 1))
 
 		// try the trigger
 		val triggerJob = launch { subject.triggerHMIEvent(70, mapOf(0.toByte() to 71)) }
 		delay(200)
-		verify(connection, never()).rhmi_triggerEvent(any(), any(), any())
+		verify(asyncConnection, never())._begin_rhmi_triggerEvent(any(), any(), any())
 
 		// resolve the list setData
 		pendingSetData[3].message(null, Message(ValueFactoryBMWRemoting._mt_de_bmw_idrive_BMWRemoting__result_rhmi_setData, ValueFactoryBMWRemoting("")))

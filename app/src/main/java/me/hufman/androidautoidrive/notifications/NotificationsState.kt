@@ -24,7 +24,8 @@ object NotificationsState {
 	fun replaceNotifications(updated: Iterable<CarNotification>) {
 		synchronized(notifications) {
 			notifications.clear()
-			notifications.addAll(updated)
+			// Stable order within each group keeps existing notification selections predictable.
+			notifications.addAll(updated.sortedByDescending { it.isNavigation })
 		}
 	}
 }

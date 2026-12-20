@@ -37,6 +37,7 @@ class DetailsView(val state: RHMIState, val phoneAppResources: PhoneAppResources
 	lateinit var inputView: RHMIState
 
 	var visible = false
+	@Volatile private var returningToList = false
 	var selectedNotification: CarNotification? = null
 
 	init {
@@ -55,6 +56,7 @@ class DetailsView(val state: RHMIState, val phoneAppResources: PhoneAppResources
 		state.focusCallback = FocusCallback { focused ->
 			visible = focused
 			if (focused) {
+				returningToList = false
 				show()
 
 				// read out
@@ -147,9 +149,14 @@ class DetailsView(val state: RHMIState, val phoneAppResources: PhoneAppResources
 		// find the notification, or bail to the list
 		val notification = NotificationsState.getNotificationByKey(selectedNotification?.key)
 		if (notification == null) {
-			focusTriggerController.focusState(listState, false)
+			if (selectedNotification?.isNavigation == true) hide()
+			// Clear and custom actions already target the list. Don't push it again before focus changes.
+			if (!returningToList) {
+				returningToList = focusTriggerController.focusState(listState, false)
+			}
 			return
 		}
+		selectedNotification = notification
 
 		// prepare the app icon and title
 		val appIcon = notification.appIcon?.let {graphicsHelpers.compress(it, 48, 48)} ?: ""
@@ -216,6 +223,7 @@ class DetailsView(val state: RHMIState, val phoneAppResources: PhoneAppResources
 				getImageModel()?.asImageIdModel()?.imageId = 150
 				getTooltipModel()?.asRaDataModel()?.value = L.NOTIFICATION_CLEAR_ACTION
 				getAction()?.asRAAction()?.rhmiActionCallback = RHMIActionButtonCallback {
+					returningToList = true
 					controller.clear(notification.key)
 					getAction()?.asHMIAction()?.getTargetModel()?.asRaIntModel()?.value = listState.id
 				}
@@ -253,6 +261,7 @@ class DetailsView(val state: RHMIState, val phoneAppResources: PhoneAppResources
 							readoutInteractions.cancel()
 						} else {
 							// trigger the custom action
+							returningToList = true
 							controller.action(notification.key, action.name.toString())
 							getAction()?.asHMIAction()?.getTargetModel()?.asRaIntModel()?.value = listState.id
 						}

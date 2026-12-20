@@ -591,6 +591,7 @@ class SpotifyWebApiTest {
 		instance2.disconnect()
 
 		verify(webApi).shutdown()
+		assertNull(Whitebox.getInternalState<SpotifyClientApi?>(instance2, "webApi"))
 		assertFalse(instance2.isUsingSpotify)
 	}
 
@@ -1774,6 +1775,39 @@ class SpotifyWebApiTest {
 
 		val metadata2 = createSpotifyMusicMetadata(spotifyAppController, "spotify:track:${uriId3}", coverArtCode3, artistName3, albumName3, trackName3, null, false, false)
 		assertEquals(metadata2, songs[1])
+	}
+
+	@Test
+	fun missingNextLinkResumesAtRawOffset() = runBlocking {
+		val playlists: ClientPlaylistApi = mock()
+		val client: SpotifyClientApi = mock()
+		whenever(client.playlists).thenReturn(playlists)
+		Whitebox.setInternalState(spotifyWebApi, "webApi", client)
+		for (offset in 0 until 437 step 50) {
+			val page: PagingObject<PlaylistTrack> = mock()
+			val items = (offset until minOf(offset + 50, 437)).map {
+				createPlaylistTrack("id$it", "Track $it", "Artist", "Album", "/art")
+			}
+			whenever(page.items).thenReturn(items)
+			whenever(page.total).thenReturn(437)
+			whenever(page.offset).thenReturn(offset)
+			whenever(playlists.getPlaylistTracks("a", 50, offset, Market.FROM_TOKEN)).thenReturn(page)
+		}
+		val songs = spotifyWebApi.getPlaylistSongs(mock(), "a")
+		assertEquals((0 until 437).map { "Track $it" }, songs?.map { it.title })
+	}
+
+	@Test
+	fun forbiddenPlaylistDoesNotInvalidateSession() = runBlocking {
+		val playlists: ClientPlaylistApi = mock()
+		whenever(playlists.getPlaylistTracks("a", 50, 0, Market.FROM_TOKEN)).doAnswer {
+			throw SpotifyException.BadRequestException("Status Code 403")
+		}
+		val client: SpotifyClientApi = mock()
+		whenever(client.playlists).thenReturn(playlists)
+		Whitebox.setInternalState(spotifyWebApi, "webApi", client)
+		assertNull(spotifyWebApi.getPlaylistSongs(mock(), "a"))
+		verify(spotifyAuthStateManager, never()).addAccessTokenAuthorizationException(any())
 	}
 
 	@Test

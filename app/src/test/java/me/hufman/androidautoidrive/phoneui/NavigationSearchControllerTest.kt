@@ -22,6 +22,7 @@ import me.hufman.androidautoidrive.maps.MapPlaceSearch
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
+import me.hufman.androidautoidrive.maps.LatLong
 
 @ExperimentalCoroutinesApi
 class NavigationSearchControllerTest {
@@ -48,6 +49,25 @@ class NavigationSearchControllerTest {
 		on {latitude} doReturn 1.0
 		on {longitude} doReturn 2.0
 		on {featureName} doReturn "Test Location"
+	}
+
+	@Test
+	fun customPreferenceIsNotAConfirmation() = coroutineTestRule.testDispatcher.runBlockingTest {
+		val destination = MutableLiveData<LatLong?>(LatLong(1.0, 2.0))
+		val model = NavigationStatusModel(carInformation, MutableLiveData(true), MutableLiveData(true), destination)
+		val controller = NavigationSearchController(this, parser, searcher, navigationTrigger, model, coroutineTestRule.testDispatcherProvider)
+		whenever(parser.parseUrl(any())) doReturn testAddress
+		controller.startNavigation("Utrecht")
+		testScheduler.apply { advanceTimeBy(1100); runCurrent() }
+		assertEquals(true, model.isSearching.value)
+		destination.value = LatLong(3.0, 4.0)
+		testScheduler.apply { advanceTimeBy(1000); runCurrent() }
+		assertEquals(true, model.isSearching.value)
+		destination.value = LatLong(1.0, 2.0)
+		testScheduler.apply { advanceTimeBy(1000); runCurrent() }
+		assertEquals(false, model.isSearching.value)
+		context.run(model.searchStatus.value!!)
+		verify(context).getString(R.string.lbl_navigation_listener_success)
 	}
 
 	@Test

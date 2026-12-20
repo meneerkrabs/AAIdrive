@@ -5,9 +5,6 @@
     <data class="NavigationStatusBinding">
         <import type="android.view.View"/>
         <variable
-            name="controller"
-            type="me.hufman.androidautoidrive.phoneui.controllers.NavigationSearchController" />
-        <variable
             name="viewModel"
             type="me.hufman.androidautoidrive.phoneui.viewmodels.NavigationStatusModel" />
     </data>
@@ -73,9 +70,7 @@
                         android:paddingEnd="24dp"
                         android:inputType="text"
                         android:imeOptions="actionSearch"
-                        android:enabled="@{viewModel.isConnected()}"
-                        android:text="@={viewModel.query}"
-                        android:onEditorAction="@{(v, id, event) -> event != null ? controller.startNavigation(v.text) : false}"/>
+                        android:text="@={viewModel.query}"/>
                     <ProgressBar
                         style="?android:attr/progressBarStyleSmall"
                         android:layout_width="wrap_content"
@@ -94,11 +89,40 @@
                     android:contentDescription="@string/btn_search"
                     app:tint="?android:attr/textColorSecondary"
                     android:src="@drawable/ic_search_black_24dp"
-                    android:enabled="@{viewModel.isConnected()}"
-                    android:onClick="@{() -> controller.startNavigation()}"/>
+                    android:id="@+id/startCarNavigation"
+                    android:enabled="@{viewModel.isConnected()}"/>
 
             </LinearLayout>
 
+            <Button
+                android:id="@+id/startPhoneMaps"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:minHeight="48dp"
+                android:text="@string/drive_start_maps" />
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+                <Button
+                    android:id="@+id/startWaze"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/drive_start_waze" />
+                <Button
+                    android:id="@+id/startFlitsmeister"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/drive_start_flitsmeister" />
+            </LinearLayout>
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/drive_maps_hint" />
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

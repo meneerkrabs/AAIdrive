@@ -1,5 +1,7 @@
 package me.hufman.androidautoidrive.cds
 
+import me.hufman.androidautoidrive.drive.gearLabel
+
 import com.google.gson.JsonObject
 import io.bimmergestalt.idriveconnectkit.CDS
 import kotlinx.coroutines.flow.*
@@ -229,25 +231,10 @@ class CDSMetrics(val carInfo: CarInformation) {
 			else -> "-$a-"
 		}
 	}
-	val drivingModeSport = drivingMode.map {
-		it == "Sport" || it == "Sport+" || it == "Race"
-	}
 	val drivingGear = carInfo.cdsData.flow[CDS.DRIVING.GEAR].mapNotNull { it ->
 		it.tryAsJsonPrimitive("gear")?.tryAsInt?.takeIf { it > 0 }
 	}
-	val drivingGearName = drivingGear.combine(drivingModeSport) { gear, isSporty ->
-		when (gear) {
-			1 -> "N"
-			2 -> "R"
-			3 -> "P"
-			in 5..16 -> if (isSporty) {
-				"S${gear - 4}"
-			} else {
-				"D${gear - 4}"
-			}
-			else -> "-"
-		}
-	}
+	val drivingGearName = drivingGear.map { gearLabel(it) }
 
 	val speedActual = carInfo.cdsData.flow[CDS.DRIVING.SPEEDACTUAL].mapNotNull {
 		it.tryAsJsonPrimitive("speedActual")?.tryAsDouble

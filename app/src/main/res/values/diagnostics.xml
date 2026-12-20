@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="diagnostics_description">Review app and Android versions, connection status and feature settings on this phone. No logs, personal content, identifiers or location are included. Nothing is sent automatically.</string>
+    <string name="diagnostics_preview">Review diagnostics</string>
+    <string name="diagnostics_share">Share diagnostics</string>
+</resources>

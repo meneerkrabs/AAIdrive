@@ -1,5 +1,7 @@
 package me.hufman.androidautoidrive.carapp.maps
 
+import me.hufman.androidautoidrive.drive.RoutePoint
+
 import android.content.Context
 import android.hardware.display.VirtualDisplay
 import android.location.Location
@@ -37,7 +39,7 @@ class MapboxController(private val context: Context,
 
 	val navController = MapboxNavController.getInstance(carLocationProvider) {
 		drawNavigation()
-		mapAppMode.currentNavDestination = it.currentNavDestination
+		mapAppMode.currentNavDestination = if (it.currentNavRoute != null) it.currentNavDestination else null
 	}
 	private val mapboxLocationSource = MapboxLocationSource()
 	var currentLocation: Location? = null
@@ -60,10 +62,12 @@ class MapboxController(private val context: Context,
 	}
 
 	private fun onLocationUpdate(location: Location) {
+		navController.onLocationAvailable()
 		val firstView = currentLocation == null
 		currentLocation = location
 		// move the map dot to the new location
 		mapboxLocationSource.onLocationUpdate(location)
+		refreshGuidance()
 
 		if (firstView) {  // first view
 			applySettings(true)
@@ -268,15 +272,26 @@ class MapboxController(private val context: Context,
 		}, NAVIGATION_MAP_STARTZOOM_TIME.toLong())
 	}
 
+	private val expireGuidance = Runnable { projection?.showGuidance(null, false) }
+
+	private fun refreshGuidance() {
+		handler.removeCallbacks(expireGuidance)
+		val location = currentLocation
+		val info = if (location != null && (!location.hasAccuracy() || location.accuracy <= 50f)) {
+			navController.progress?.at(RoutePoint(location.latitude, location.longitude))
+		} else null
+		projection?.showGuidance(info, mapAppMode.distanceUnits == me.hufman.androidautoidrive.cds.CDSVehicleUnits.Distance.Miles)
+		if (info != null) handler.postDelayed(expireGuidance, 15000)
+	}
+
 	private fun drawNavigation() {
 		// make sure we are in the UI thread, and then draw navigation lines onto it
 		// because route search comes back on a network thread
 		if (Looper.myLooper() != handler.looper) {
-			handler.post {
-				projection?.drawNavigation(navController)
-			}
-		} else {
-			projection?.drawNavigation(navController)
+			handler.post { drawNavigation() }
+			return
 		}
+		projection?.drawNavigation(navController)
+		refreshGuidance()
 	}
 }

@@ -1,5 +1,7 @@
 package me.hufman.androidautoidrive.carapp.maps
 
+import me.hufman.androidautoidrive.drive.Guidance
+
 import android.annotation.SuppressLint
 import android.app.Presentation
 import android.content.Context
@@ -279,6 +281,26 @@ class MapboxProjection(val parentContext: Context, display: Display, private val
 				}
 			)
 		}
+	}
+
+	fun showGuidance(info: Guidance?, miles: Boolean) {
+		val panel = findViewById<View>(R.id.routePanel) ?: return
+		panel.visibility = if (info == null) View.GONE else View.VISIBLE
+		if (info == null) return
+		fun distance(metres: Double): String = when {
+			miles && metres < 160.9344 -> "%.0f ft".format(metres / 0.3048)
+			miles -> "%.1f mi".format(metres / 1609.344)
+			metres < 1000 -> "%.0f m".format(metres)
+			else -> "%.1f km".format(metres / 1000)
+		}
+		val eta = java.util.Date(System.currentTimeMillis() + (info.remainingSeconds * 1000).toLong())
+		val clock = android.text.format.DateFormat.getTimeFormat(context).format(eta)
+		findViewById<android.widget.TextView>(R.id.routeTurn)?.apply {
+			visibility = if (info.instruction.isBlank()) View.GONE else View.VISIBLE
+			text = "${distance(info.turnMeters)}  ${info.instruction}"
+		}
+		findViewById<android.widget.TextView>(R.id.routeSummary)?.text =
+			"${distance(info.remainingMeters)}   ·   ${kotlin.math.ceil(info.remainingSeconds / 60).toInt()} min   ·   ETA $clock"
 	}
 
 	fun drawNavigation(navController: MapboxNavController) {

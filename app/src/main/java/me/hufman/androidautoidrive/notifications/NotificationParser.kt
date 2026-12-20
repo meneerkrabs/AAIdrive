@@ -4,7 +4,6 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.Person
 import android.content.Context
-import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
@@ -43,6 +42,8 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 	val TAG = "NotificationParser"
 
 	companion object {
+		private val NAVIGATION_PACKAGES = setOf("com.google.android.apps.maps", "com.waze", "nl.flitsmeister")
+
 		fun getInstance(context: Context): NotificationParser {
 			val notificationManager = context.getSystemService(NotificationManager::class.java)
 			val phoneAppResources = PhoneAppResourcesAndroid(context)
@@ -78,6 +79,32 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 	 * Summarize an Android Notification into what should be shown in the car
 	 */
 	fun summarizeNotification(sbn: StatusBarNotification): CarNotification {
+		val parsed = summarizeContent(sbn)
+		if (!isNavigation(sbn)) return parsed
+
+		// RHMI shows the title and only the last body line. Keep the provider's localized
+		// instructions, distance and arrival time together, including custom RemoteViews.
+		val lines = navigationLines(sbn.notification.extras, parsed.text)
+		return CarNotification(parsed.packageName, parsed.key, parsed.appName, parsed.icon,
+				parsed.isClearable, parsed.actions, lines.firstOrNull().orEmpty(), lines.drop(1).joinToString(" · "),
+				parsed.appIcon, parsed.sidePicture, parsed.picture, parsed.pictureUri, null, isNavigation = true)
+	}
+
+	private fun isNavigation(sbn: StatusBarNotification): Boolean =
+			sbn.packageName in NAVIGATION_PACKAGES && sbn.notification.category == Notification.CATEGORY_NAVIGATION
+
+	@Suppress("DEPRECATION")
+	private fun navigationLines(extras: Bundle, customText: String? = null): List<String> {
+		val fields = listOf(Notification.EXTRA_TITLE, Notification.EXTRA_TITLE_BIG, Notification.EXTRA_TEXT,
+				Notification.EXTRA_BIG_TEXT).map { extras.getCharSequence(it) } +
+				extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES).orEmpty().toList() +
+				listOf(customText, extras.getCharSequence(Notification.EXTRA_SUB_TEXT),
+						extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT), extras.getCharSequence(Notification.EXTRA_INFO_TEXT))
+		return fields.filterNotNull().flatMap { it.lines() }.map { UnicodeCleaner.clean(it).trim() }
+				.filter { it.isNotEmpty() }.distinct()
+	}
+
+	private fun summarizeContent(sbn: StatusBarNotification): CarNotification {
 		var title:String? = null
 		var text:String? = null
 		var summary:String? = null
@@ -203,21 +230,9 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 		val customViewTemplate = sbn.notification.getContentView() ?: return null
 		val customView = try {
 			remoteViewInflater.invoke(customViewTemplate)
-		} catch (e: SecurityException) {
-			// Can't inflate the Custom View
-			Log.e(TAG, "Could not inflate custom view for notification $appName $title", e)
-			return null
-		} catch (e: RemoteViews.ActionException) {
-			// Can't inflate the Custom View
-			Log.e(TAG, "Could not inflate custom view for notification $appName $title", e)
-			return null
-		} catch (e: ClassCastException) {
-			// Can't inflate the Custom View
-			Log.e(TAG, "Could not inflate custom view for notification $appName $title", e)
-			return null
-		} catch (e: Resources.NotFoundException) {
-			// Can't inflate the Custom View
-			Log.e(TAG, "Could not inflate custom view for notification $appName $title", e)
+		} catch (e: RuntimeException) {
+			// Fall back to the standard extras when the provider's layout cannot be inflated.
+			Log.e(TAG, "Could not inflate notification view: ${e.javaClass.simpleName}")
 			return null
 		}
 
@@ -256,7 +271,7 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 	}
 
 	fun shouldPopupNotification(sbn: StatusBarNotification?, ranking: NotificationListenerService.Ranking?): Boolean {
-		if (sbn == null) return false
+		if (sbn == null || isNavigation(sbn)) return false
 		if (!sbn.isClearable) return false
 		if (sbn.notification.isGroupSummary()) return false
 		val isMusic = sbn.notification.extras.getString(Notification.EXTRA_TEMPLATE) == "android.app.Notification\$MediaStyle"
@@ -279,10 +294,12 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 
 	fun shouldShowNotification(sbn: StatusBarNotification): Boolean {
 		val myMainServiceNotification = sbn.packageName == BuildConfig.APPLICATION_ID && sbn.isOngoing
-		return !sbn.notification.isGroupSummary() &&
-				sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE) != null &&
-				(sbn.isClearable || sbn.notification.actions?.isNotEmpty() == true || sbn.notification.getContentView() != null) &&
-				!myMainServiceNotification
+		if (myMainServiceNotification || sbn.notification.isGroupSummary()) return false
+		if (isNavigation(sbn)) {
+			return sbn.notification.getContentView() != null || navigationLines(sbn.notification.extras).isNotEmpty()
+		}
+		return sbn.notification.extras.getCharSequence(Notification.EXTRA_TITLE) != null &&
+				(sbn.isClearable || sbn.notification.actions?.isNotEmpty() == true || sbn.notification.getContentView() != null)
 	}
 }
 

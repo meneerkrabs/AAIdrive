@@ -418,6 +418,109 @@ class NotificationAppTest {
 	}
 
 	@Test
+	fun testNavigationFilteringAndExtras() {
+		val parser = NotificationParser(mock(), phoneAppResources, mock())
+		for (provider in listOf("com.google.android.apps.maps", "com.waze", "nl.flitsmeister")) {
+			val route = createNotification("", null, "Turn left", "ETA 16:40", packageName = provider)
+			route.notification.actions = null
+			whenever(route.isOngoing) doReturn true
+			assertFalse(parser.shouldShowNotification(route)) // an ongoing service alone is not guidance
+			route.notification.category = Notification.CATEGORY_NAVIGATION
+			whenever(route.notification.extras.getCharSequence(Notification.EXTRA_SUB_TEXT)) doReturn "2 km"
+			assertTrue(parser.shouldShowNotification(route))
+			val parsed = parser.summarizeNotification(route)
+			assertEquals("Turn left", parsed.title)
+			assertEquals("2 km · ETA 16:40", parsed.text)
+			whenever(route.isClearable) doReturn true
+			assertFalse(parser.shouldPopupNotification(route, null))
+			route.notification.category = null
+			whenever(route.isOngoing) doReturn false
+			assertTrue(parser.shouldPopupNotification(route, null))
+		}
+	}
+
+	@Test
+	fun testNavigationCustomAndExpandedText() {
+		val route = createNotification("", "A2", "Keep left", "", packageName = "nl.flitsmeister")
+		route.notification.category = Notification.CATEGORY_NAVIGATION
+		route.notification.bigContentView = mock()
+		whenever(route.notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)) doReturn "Keep left\n500 m"
+		val label = mock<TextView> { on { text } doReturn "14:55" }
+		val parser = NotificationParser(mock(), phoneAppResources) { label }
+		assertEquals("Keep left · 500 m · 14:55", parser.summarizeNotification(route).text)
+		val fallback = NotificationParser(mock(), phoneAppResources) { throw IllegalArgumentException() }
+		assertEquals("Keep left · 500 m", fallback.summarizeNotification(route).text)
+		whenever(route.notification.group) doReturn "routes"
+		route.notification.flags = FLAG_GROUP_SUMMARY
+		assertFalse(parser.shouldShowNotification(route))
+	}
+
+	@Test
+	fun testRepostBeforeRemovalBroadcastIsHandled() {
+		val server = MockBMWRemotingServer()
+		IDriveConnection.mockRemotingServer = server
+		val app = NotificationApp(iDriveConnectionStatus, securityAccess, carAppResources, phoneAppResources, graphicsHelpers, carNotificationController, audioPlayer, notificationSettings)
+		val message = createNotificationObject("Same", "Text")
+		NotificationsState.replaceNotifications(listOf(message))
+		app.notificationListener.onNewNotification(message.key)
+		server.triggeredEvents.clear()
+		// By the time the car handles the removal, Android has already reused the key and text.
+		val removal = mock<android.content.Intent> {
+			on { action } doReturn NotificationUpdaterControllerIntent.INTENT_UPDATE_NOTIFICATIONS
+			on { getStringExtra(any()) } doReturn message.key
+		}
+		NotificationUpdaterControllerIntent.Receiver(app.notificationListener).onReceive(removal)
+		app.notificationListener.onNewNotification(message.key)
+		assertEquals(true, server.triggeredEvents[1]?.get(0))
+	}
+
+	@Test
+	fun testClearDoesNotPushAnotherListOnRemoval() {
+		val server = MockBMWRemotingServer()
+		IDriveConnection.mockRemotingServer = server
+		val app = NotificationApp(iDriveConnectionStatus, securityAccess, carAppResources, phoneAppResources, graphicsHelpers, carNotificationController, audioPlayer, notificationSettings)
+		val message = createNotificationObject("Title", "Text", true)
+		NotificationsState.replaceNotifications(listOf(message))
+		app.viewDetails.selectedNotification = message
+		app.viewDetails.state.focusCallback!!.onFocus(true)
+		server.triggeredEvents.clear()
+		IDriveConnection.mockRemotingClient?.rhmi_onActionEvent(1, "unused", 326, mapOf(0.toByte() to 1))
+		assertEquals(app.viewList.state.id, server.data[328])
+		NotificationsState.replaceNotifications(emptyList())
+		app.notificationListener.onUpdatedList()
+		assertNull(server.triggeredEvents[app.focusTriggerController.focusEvent.id])
+	}
+
+	@Test
+	fun testNavigationLiveList() {
+		val server = MockBMWRemotingServer()
+		IDriveConnection.mockRemotingServer = server
+		val app = NotificationApp(iDriveConnectionStatus, securityAccess, carAppResources, phoneAppResources, graphicsHelpers, carNotificationController, audioPlayer, notificationSettings)
+		val parser = NotificationParser(mock(), phoneAppResources, mock())
+		val route = createNotification("", "300 m", "Turn right", "ETA 12:00", true, "com.waze")
+		route.notification.category = Notification.CATEGORY_NAVIGATION
+		val first = createNotificationObject("First", "One\nTwo")
+		val second = createNotificationObject("Second", "Three")
+		app.viewList.state.focusCallback!!.onFocus(true)
+		server.triggeredEvents.clear()
+		fun rows() = (server.data[386] as BMWRemoting.RHMIDataTable).data.map { it[2] }
+		for (distance in listOf("300 m", "100 m")) {
+			whenever(route.notification.extras.getCharSequence(Notification.EXTRA_TITLE)) doReturn distance
+			val update = parser.summarizeNotification(route)
+			NotificationsState.replaceNotifications(listOf(first, update, second))
+			app.notificationListener.onUpdatedList()
+			app.notificationListener.onNewNotification(route.key)
+			assertEquals(listOf("$distance\nTurn right · ETA 12:00", "First\nTwo", "Second\nThree"), rows())
+		}
+		NotificationsState.replaceNotifications(listOf(first, second))
+		app.notificationListener.onUpdatedList()
+		assertEquals(listOf("First\nTwo", "Second\nThree"), rows())
+		assertNull(server.triggeredEvents[app.focusTriggerController.focusEvent.id])
+		assertNull(server.triggeredEvents[1])
+		verifyNoInteractions(audioPlayer)
+	}
+
+	@Test
 	fun testShouldShow() {
 		val notification = createNotification("Ticker Text", "Title", "Text", "Summary", true)
 		assertTrue(NotificationParser(mock(), phoneAppResources, mock()).shouldShowNotification(notification))

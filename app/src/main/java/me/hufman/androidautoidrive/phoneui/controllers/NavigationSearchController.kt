@@ -1,6 +1,9 @@
 package me.hufman.androidautoidrive.phoneui.controllers
 
+import me.hufman.androidautoidrive.drive.NavigationInput
+
 import android.location.Address
+import me.hufman.androidautoidrive.maps.LatLong
 import androidx.lifecycle.Observer
 import kotlinx.coroutines.*
 import me.hufman.androidautoidrive.DefaultDispatcherProvider
@@ -81,14 +84,10 @@ class NavigationSearchController(val scope: CoroutineScope, val parser: Navigati
 		} else {
 			navigationStatusModel.searchStatus.value = { getString(R.string.lbl_navigation_listener_pending) }
 
-			// trigger navigation with the discovered result
-			triggerNavigation(result)
-
-			// update the result label
-			if (navigationStatusModel.isCarNavigating.value == true ||
-					navigationStatusModel.isCustomNaviSupportedAndPreferred.value == true) {
+			if (triggerNavigation(result)) {
 				navigationStatusModel.searchStatus.value = { getString(R.string.lbl_navigation_listener_success) }
 			} else {
+				navigationStatusModel.searchFailed.value = true
 				navigationStatusModel.searchStatus.value = { getString(R.string.lbl_navigation_listener_unsuccess) }
 			}
 		}
@@ -115,34 +114,34 @@ class NavigationSearchController(val scope: CoroutineScope, val parser: Navigati
 		return result
 	}
 
-	suspend fun triggerNavigation(destination: Address) {
+	suspend fun triggerNavigation(destination: Address): Boolean {
+		val model = navigationStatusModel
 		val observer = Observer<Boolean> {}
+		model.isCarNavigating.observeForever(observer)
+		model.isCustomNaviSupportedAndPreferred.observeForever(observer)
+		val custom = model.isCustomNaviSupportedAndPreferred.value == true
+		val expected = LatLong(destination.latitude, destination.longitude)
+		var acknowledged = false
+		val confirmation = Observer<LatLong?> { acknowledged = it == expected }
 		try {
-			// register for navigation status
-			navigationStatusModel.isCarNavigating.observeForever(observer)
-			navigationStatusModel.isCustomNaviSupportedAndPreferred.observeForever(observer)
-			// try a few times
-			for (i in 0 until TRIES) {
-				withContext(dispatchers.IO) {
-					navigationTrigger.triggerNavigation(destination)
-				}
-				for (t in 0 until TIMEOUT / 1000) {
+			model.customNavDestination.observeForever(confirmation)
+			// Ignore the initial LiveData replay, even when re-requesting the same place.
+			acknowledged = false
+			// Never restart an in-flight network route just because it takes >5 seconds.
+			val attempts = if (custom) 1 else TRIES
+			val seconds = (TIMEOUT * TRIES / attempts / 1000).toInt()
+			repeat(attempts) {
+				withContext(dispatchers.IO) { navigationTrigger.triggerNavigation(destination) }
+				repeat(seconds) {
 					delay(1000)
-					// wait up to TIMEOUT or until car begins navigation
-					if (navigationStatusModel.isCarNavigating.value == true ||
-							navigationStatusModel.isCustomNaviSupportedAndPreferred.value == true) {
-						break
-					}
-				}
-				// if the car is navigating, don't try again
-				if (navigationStatusModel.isCarNavigating.value == true ||
-						navigationStatusModel.isCustomNaviSupportedAndPreferred.value == true) {
-					break
+					if (NavigationInput.confirmed(custom, model.isCarNavigating.value == true, acknowledged)) return true
 				}
 			}
+			return false
 		} finally {
-			navigationStatusModel.isCarNavigating.removeObserver(observer)
-			navigationStatusModel.isCustomNaviSupportedAndPreferred.removeObserver(observer)
+			model.customNavDestination.removeObserver(confirmation)
+			model.isCarNavigating.removeObserver(observer)
+			model.isCustomNaviSupportedAndPreferred.removeObserver(observer)
 		}
 	}
 }

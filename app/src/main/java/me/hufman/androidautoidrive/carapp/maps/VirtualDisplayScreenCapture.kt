@@ -115,13 +115,8 @@ class VirtualDisplayScreenCapture(val imageCapture: ImageReader, val bitmapConfi
 	}
 
 	fun getFrame(): Bitmap? {
-		val image = imageCapture.acquireLatestImage()
-		if (image != null) {
-			val bitmap = convertToBitmap(image)
-			image.close()
-			return bitmap
-		}
-		return null
+		// Drop intermediate frames and release the reader slot even if conversion fails.
+		return imageCapture.acquireLatestImage()?.use { convertToBitmap(it) }
 	}
 
 	fun compressBitmap(bitmap: Bitmap): ByteArray {
