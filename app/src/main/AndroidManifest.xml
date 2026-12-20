@@ -39,7 +39,12 @@
         android:label="@string/permission_cds_personal"
         android:protectionLevel="dangerous"/>
 
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>
         <!-- Search for MediaBrowserService -->
         <intent>
             <action android:name="android.media.browse.MediaBrowserService" />
@@ -85,6 +90,18 @@
         android:theme="@style/AppTheme"
         tools:ignore="GoogleAppIndexingWarning">
 
+        <activity android:name=".road.AssistantDestinationActivity" android:exported="true"
+            android:label="@string/road_title" android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.NAVIGATE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="geo" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".road.RoadActivity" android:exported="false"
+            android:launchMode="singleTop" android:theme="@style/AppTheme.NoActionBar" />
+        <service android:name=".road.RoadService" android:exported="false"
+            android:foregroundServiceType="location" />
         <service android:name=".projection.MapProjectionService"
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />

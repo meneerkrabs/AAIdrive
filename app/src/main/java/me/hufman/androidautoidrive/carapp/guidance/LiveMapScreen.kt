@@ -2,6 +2,7 @@ package me.hufman.androidautoidrive.carapp.guidance
 
 import android.graphics.*
 import android.os.Handler
+import me.hufman.androidautoidrive.road.RoadService
 import me.hufman.androidautoidrive.projection.MapFrames
 import java.io.ByteArrayOutputStream
 import kotlin.math.roundToInt
@@ -21,7 +22,17 @@ internal class LiveMapScreen(private val handler: Handler, private val hint: Str
 	@Volatile private var current: Bitmap? = null
 	@Volatile private var target: GuidanceApp? = null
 	private var session: String? = null
-	private val refresh = Runnable { target?.refresh(clear = current == null) }
+	private var enabled = false
+	private val refresh = Runnable {
+		val app = target ?: return@Runnable
+		val native = current != null && RoadService.active
+		if (native != enabled) {
+			enabled = native
+			if (native) app.setMapControls({ RoadService.zoom(it) }, { RoadService.repeatTurn() })
+			else app.clearMapControls()
+		}
+		app.refresh(clear = current == null)
+	}
 	private val receive: (Bitmap?) -> Unit = { image ->
 		if (target != null && (image == null || session == MapFrames.owner)) {
 			current = image
@@ -35,6 +46,7 @@ internal class LiveMapScreen(private val handler: Handler, private val hint: Str
 		session = MapFrames.connect()
 		target = app
 		MapFrames.subscribe(receive)
+		RoadService.replay(session)
 	}
 
 	fun close(): Boolean {

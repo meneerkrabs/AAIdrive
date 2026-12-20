@@ -1,0 +1,38 @@
+<!-- The independent fork provides Dutch and English. Other locales fall back to English. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="road_title">AAIdrive navigation</string>
+    <string name="road_open">Navigate with AAIdrive · voice &amp; map</string>
+    <string name="road_target">Address, place or latitude, longitude</string>
+    <string name="road_speak">Say destination</string>
+    <string name="road_start">Find destination</string>
+    <string name="road_go">Start route</string>
+    <string name="road_repeat">Repeat</string>
+    <string name="road_stop">Stop route</string>
+    <string name="road_voice">Spoken directions</string>
+    <string name="road_missing_voice">No suitable voice. Check text-to-speech settings.</string>
+    <string name="road_choose">Confirm destination</string>
+    <string name="road_info">Set up while parked. Open Live map in the car. No screen sharing. Turn the dial to zoom, press to repeat.</string>
+    <string name="road_privacy">Speech and address lookup use your Android providers. Starting a route sends start and destination to routing.openstreetmap.de and requests map tiles from OpenFreeMap. Online only. Estimates without live traffic.</string>
+    <string name="road_unavailable">Speech recognition unavailable. Type the destination instead.</string>
+    <string name="road_searching">Looking up address…</string>
+    <string name="road_no_results">No match. Try a full address or coordinates.</string>
+    <string name="road_permission">Precise location is required while navigating.</string>
+    <string name="road_gps">Waiting for accurate GPS…</string>
+    <string name="road_gps_off">Enable location and try again.</string>
+    <string name="road_route_error">No route available. Check the destination and network.</string>
+    <string name="road_stale">GPS signal lost. Directions paused.</string>
+    <string name="road_wait">Calculating route…</string>
+    <string name="road_away">Off route</string>
+    <string name="road_retry">Off route. Retrying shortly.</string>
+    <string name="road_reroute">Recalculating route…</string>
+    <string name="road_arrived">Destination reached</string>
+    <string name="road_busy">Stop map sharing before starting a route, or stop navigation to share.</string>
+    <string name="road_silent">Turn on spoken directions to repeat.</string>
+    <string name="road_map">Current route on the car display</string>
+    <string name="road_close">Back</string>
+    <string name="road_estimate">%1$s · %2$d min</string>
+    <string name="road_status">%1$s · %2$s</string>
+    <string name="road_credits">Map data © OpenStreetMap contributors (ODbL) · OpenMapTiles · OpenFreeMap · Routing: OSRM / FOSSGIS · Report an error</string>
+    <string name="road_active">A route is already running. Stop it before changing destination.</string>
+    <string name="road_unsupported">Only a single driving destination is supported.</string>
+</resources>

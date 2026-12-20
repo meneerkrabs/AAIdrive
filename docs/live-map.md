@@ -1,5 +1,7 @@
 # Live map on the central MINI / BMW display
 
+There are two mutually exclusive ways to use this display. For the built-in route with spoken guidance and the phone screen off, see [AAIdrive navigation](road-navigation.md). The rest of this page describes **sharing another app** only.
+
 **What is shared:** the Android app window the phone user selects. The car shows its pixels in a separate read-only AAIdrive menu entry. The phone owns the map, position, route, reroutes, speech and traffic. AAIdrive does not start a second route, replace the factory map, populate the instrument cluster or HUD, or send controller input to the phone. No map SDK or external screen-mirroring add-on is needed. JPEG frames travel over the existing local car connection, up to four frames per second before transport limits. They are not written to storage or uploaded by this feature.
 
 ## Setup while parked

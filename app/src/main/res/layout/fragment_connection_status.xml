@@ -311,6 +311,13 @@
             </LinearLayout>
         </LinearLayout>
 
+        <Button
+            android:id="@+id/usbHelp"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:text="@string/usb_help" />
+
         <!-- BCL connection-->
         <LinearLayout
             android:visibility="@{viewModel.isBclReady()}"

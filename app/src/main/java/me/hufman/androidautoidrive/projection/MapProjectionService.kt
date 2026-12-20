@@ -98,7 +98,7 @@ class MapProjectionService: Service() {
 			try {
 				showNotification()
 				session = requireNotNull(intent.getStringExtra("session"))
-				check(session == MapFrames.owner)
+				check(session == MapFrames.owner && !me.hufman.androidautoidrive.road.RoadService.active)
 				check(flags and (START_FLAG_RETRY or START_FLAG_REDELIVERY) == 0)
 				val consent = requireNotNull(intent.getParcelableExtra(CONSENT, Intent::class.java))
 				registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), RECEIVER_NOT_EXPORTED)

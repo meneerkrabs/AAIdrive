@@ -1,0 +1,41 @@
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/roadRoot" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:fillViewport="true" android:clipToPadding="false">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:padding="16dp" android:orientation="vertical">
+        <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/road_title" android:textStyle="bold" android:textSize="24sp" />
+        <TextView android:id="@+id/roadStatus" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="10dp" android:textSize="18sp" android:text="@string/road_info" />
+        <ImageView android:id="@+id/roadImage" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:layout_marginTop="12dp" android:adjustViewBounds="true" android:visibility="gone"
+            android:contentDescription="@string/road_map" />
+        <LinearLayout android:id="@+id/roadSetup" android:orientation="vertical"
+            android:layout_width="match_parent" android:layout_height="wrap_content">
+            <EditText android:id="@+id/roadTarget" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:minHeight="54dp" android:hint="@string/road_target" android:imeOptions="actionSearch"
+                android:importantForAutofill="no" android:maxLength="240" android:inputType="textPostalAddress" android:maxLines="2" />
+            <Button android:id="@+id/roadSpeak" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:minHeight="48dp" android:text="@string/road_speak" />
+            <Button android:id="@+id/roadStart" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:minHeight="52dp" android:text="@string/road_start" />
+            <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginVertical="10dp" android:text="@string/road_privacy" />
+        </LinearLayout>
+        <androidx.appcompat.widget.SwitchCompat android:id="@+id/roadVoice" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="52dp" android:text="@string/road_voice" />
+        <TextView android:id="@+id/roadVoiceWarning" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/road_missing_voice" android:visibility="gone" />
+        <LinearLayout android:id="@+id/roadControls" android:orientation="horizontal" android:visibility="gone"
+            android:layout_width="match_parent" android:layout_height="wrap_content">
+            <Button style="?android:attr/buttonBarButtonStyle" android:id="@+id/roadRepeat" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:minHeight="52dp" android:text="@string/road_repeat" />
+            <Button style="?android:attr/buttonBarButtonStyle" android:id="@+id/roadStop" android:layout_width="0dp" android:layout_weight="1"
+                android:layout_height="wrap_content" android:minHeight="52dp" android:text="@string/road_stop" />
+        </LinearLayout>
+        <TextView android:id="@+id/roadCredits" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:paddingVertical="12dp" android:text="@string/road_credits" android:textSize="13sp" />
+        <Button android:id="@+id/roadBack" android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:text="@string/road_close" android:minHeight="48dp" />
+    </LinearLayout>
+</ScrollView>

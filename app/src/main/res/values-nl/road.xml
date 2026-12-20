@@ -1,0 +1,37 @@
+<resources>
+    <string name="road_title">AAIdrive-navigatie</string>
+    <string name="road_open">Navigeren met AAIdrive · spraak en kaart</string>
+    <string name="road_target">Adres, plaats of breedtegraad, lengtegraad</string>
+    <string name="road_speak">Bestemming inspreken</string>
+    <string name="road_start">Bestemming zoeken</string>
+    <string name="road_go">Route starten</string>
+    <string name="road_repeat">Herhaal</string>
+    <string name="road_stop">Stop route</string>
+    <string name="road_voice">Gesproken aanwijzingen</string>
+    <string name="road_missing_voice">Geen geschikte stem. Controleer de instellingen voor tekst-naar-spraak.</string>
+    <string name="road_choose">Bevestig bestemming</string>
+    <string name="road_info">Stel in terwijl je stilstaat. Open Livekaart in de auto. Geen schermdeling nodig. Draai om te zoomen, druk om te herhalen.</string>
+    <string name="road_privacy">Spraak en adreszoeken gebruiken je Android-diensten. Bij starten gaan vertrekpunt en bestemming naar routing.openstreetmap.de en vraagt de app kaarttegels op bij OpenFreeMap. Internet nodig. Schattingen zonder live verkeer.</string>
+    <string name="road_unavailable">Spraakherkenning niet beschikbaar. Typ de bestemming.</string>
+    <string name="road_searching">Adres opzoeken…</string>
+    <string name="road_no_results">Geen resultaat. Probeer een volledig adres of coördinaten.</string>
+    <string name="road_permission">Nauwkeurige locatie is nodig tijdens navigatie.</string>
+    <string name="road_gps">Wachten op nauwkeurig GPS-signaal…</string>
+    <string name="road_gps_off">Schakel locatie in en probeer opnieuw.</string>
+    <string name="road_route_error">Geen route beschikbaar. Controleer de bestemming en internetverbinding.</string>
+    <string name="road_stale">GPS-signaal verloren. Aanwijzingen gepauzeerd.</string>
+    <string name="road_wait">Route berekenen…</string>
+    <string name="road_away">Buiten de route</string>
+    <string name="road_retry">Buiten de route. Straks opnieuw proberen.</string>
+    <string name="road_reroute">Route herberekenen…</string>
+    <string name="road_arrived">Bestemming bereikt</string>
+    <string name="road_busy">Stop eerst het delen van de kaart of beëindig de navigatie om te delen.</string>
+    <string name="road_silent">Zet gesproken aanwijzingen aan om te herhalen.</string>
+    <string name="road_map">Actuele route op het autodisplay</string>
+    <string name="road_close">Terug</string>
+    <string name="road_estimate">%1$s · %2$d min</string>
+    <string name="road_status">%1$s · %2$s</string>
+    <string name="road_credits">Kaartgegevens © OpenStreetMap-bijdragers (ODbL) · OpenMapTiles · OpenFreeMap · Route: OSRM / FOSSGIS · Fout melden</string>
+    <string name="road_active">Er loopt al een route. Stop die eerst om de bestemming te wijzigen.</string>
+    <string name="road_unsupported">Alleen één bestemming met de auto wordt ondersteund.</string>
+</resources>

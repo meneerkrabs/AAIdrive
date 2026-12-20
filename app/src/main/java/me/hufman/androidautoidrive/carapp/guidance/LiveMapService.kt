@@ -9,10 +9,10 @@ import me.hufman.androidautoidrive.carapp.CarAppService
 import me.hufman.androidautoidrive.projection.MapProjectionService
 import me.hufman.androidautoidrive.utils.GraphicsHelpersAndroid
 
-/** Register only a read-only menu entry. Only the phone UI can initiate projection. */
+/** Native navigation works without MediaProjection. Only the phone can initiate sharing. */
 class LiveMapService : CarAppService() {
 	@Volatile private var screen: LiveMapScreen? = null
-	override fun shouldStartApp() = Build.VERSION.SDK_INT >= 34
+	override fun shouldStartApp() = true
 
 	override fun onCarStart() {
 		val next = LiveMapScreen(requireNotNull(handler), getString(R.string.live_map_idle))

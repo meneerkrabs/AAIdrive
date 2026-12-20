@@ -1,6 +1,6 @@
 <resources>
     <string name="live_map_label">Live map</string>
-    <string name="live_map_idle">Open AAIdrive on phone\nNavigation · Share map</string>
+    <string name="live_map_idle">Open AAIdrive on phone\nNavigation · AAIdrive navigation</string>
     <string name="live_map_action">Share map with iDrive</string>
     <string name="live_map_stop">Stop sharing map</string>
     <string name="live_map_tip">Park first. Select one app, then your navigation app. Do not share the whole screen. Open Live map in the car. Landscape works best.</string>

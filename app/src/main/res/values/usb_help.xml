@@ -1,0 +1,6 @@
+<!-- The independent fork provides Dutch and English. Other locales fall back to English. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="usb_help">USB connection help</string>
+    <string name="usb_open">Open settings</string>
+    <string name="usb_instructions">While parked, unlock your phone and tap the USB notification. Select File transfer / Android Auto for a trusted connection. AAIdrive cannot change this for you.\n\nIf only general settings open, use the USB notification. Default USB configuration in Developer options affects all USB connections, not just this car. USB debugging is not required.</string>
+</resources>

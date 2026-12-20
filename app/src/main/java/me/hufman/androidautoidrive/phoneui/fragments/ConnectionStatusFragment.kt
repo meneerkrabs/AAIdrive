@@ -15,6 +15,7 @@ class ConnectionStatusFragment: Fragment() {
 		val binding = ConnectionStatusBinding.inflate(inflater, container, false)
 		binding.lifecycleOwner = viewLifecycleOwner
 		binding.viewModel = viewModel
+		binding.usbHelp.setOnClickListener { requireContext().showUsbHelp() }
 		return binding.root
 	}
 }

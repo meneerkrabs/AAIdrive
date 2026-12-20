@@ -54,6 +54,94 @@ class GuidanceAppTest {
 		client.rhmi_onHmiEvent(1, "", 19, 1, mapOf(4.toByte() to active))
 	}
 
+	private val input by lazy { server.rhmiApp.components.getValue(133) as RHMIComponent.List }
+	private val select get() = input.getSelectAction()!!.asRAAction()!!.id
+	private val click get() = input.getAction()!!.asRAAction()!!.id
+	private fun turn(row: Int) = client.rhmi_onActionEvent(1, "", select, mapOf(1.toByte() to row))
+	private fun press(source: Int = 0) = client.rhmi_onActionEvent(1, "", click, mapOf(1.toByte() to 3, 43.toByte() to source))
+
+	private fun assertCentered() {
+		assertEquals(input.id, server.triggeredEvents[6]?.get(0.toByte()))
+		assertEquals(3, server.triggeredEvents[6]?.get(41.toByte()))
+		server.triggeredEvents.clear()
+	}
+
+	@Test fun rotaryRecentersOnlyOnRealMovementAndClickRepeats() {
+		val steps = mutableListOf<Int>()
+		var repeats = 0
+		app.setMapControls({ steps.add(it) }, { repeats++ })
+		assertTrue(server.triggeredEvents.isEmpty())
+		focus(true)
+		assertCentered()
+		verify(server).rhmi_addActionEventHandler(eq(1), any(), eq(select))
+		verify(server).rhmi_addActionEventHandler(eq(1), any(), eq(click))
+		assertEquals(true, server.properties[input.id]?.get(PropertyId.VISIBLE.id))
+		assertEquals(7, server.listData.getValue(input.model).single().totalRows)
+		turn(0) // initial default selection before the head unit applies focus
+		turn(3)
+		turn(-1)
+		turn(7)
+		client.rhmi_onActionEvent(1, "", select, null)
+		assertTrue(server.triggeredEvents.isEmpty())
+		turn(4)
+		assertCentered()
+		turn(3)
+		turn(2)
+		assertCentered()
+		turn(3)
+		press(2) // bookmark
+		press()
+		verify(server, times(2)).rhmi_ackActionEvent(1, click, 1, true)
+		assertEquals(listOf(1, -1), steps)
+		assertEquals(1, repeats)
+		assertTrue(server.triggeredEvents.isEmpty())
+	}
+
+	@Test fun replacingControlsDoesNotRefocusOrRequireACenterEcho() {
+		focus(true)
+		app.setMapControls({ fail("Old zoom") }, { fail("Old repeat") })
+		assertCentered()
+		val steps = mutableListOf<Int>()
+		app.setMapControls({ steps.add(it) }, { error("Voice unavailable") })
+		focus(true)
+		press()
+		assertTrue(server.triggeredEvents.isEmpty())
+		turn(4)
+		assertCentered()
+		turn(4)
+		assertCentered()
+		assertEquals(listOf(1, 1), steps)
+		verify(server).rhmi_addActionEventHandler(eq(1), any(), eq(select))
+	}
+
+	@Test fun controlsRequireConfirmedFocusAndStopOnDetachOrDisconnect() {
+		val unexpected = { fail("Inactive control") }
+		fun attach() = app.setMapControls({ unexpected() }, unexpected)
+		fun ignored() {
+			turn(3); turn(4); press()
+			assertTrue(server.triggeredEvents.isEmpty())
+		}
+		attach()
+		app.open()
+		server.triggeredEvents.clear()
+		ignored()
+		focus(true)
+		assertCentered()
+		focus(false)
+		ignored()
+		focus(true)
+		assertCentered()
+		app.clearMapControls()
+		assertEquals(false, server.properties[input.id]?.get(PropertyId.VISIBLE.id))
+		ignored()
+		attach()
+		assertCentered()
+		app.disconnect()
+		attach()
+		focus(true)
+		ignored()
+	}
+
 	@Test fun navigationEntryOpensOnlyOnExplicitStart() {
 		val id = server.amApps.single()
 		verify(server).am_registerApp(eq(1), eq(id), argThat<MutableMap<*, *>> {

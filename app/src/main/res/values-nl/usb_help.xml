@@ -1,0 +1,5 @@
+<resources>
+    <string name="usb_help">Hulp bij USB-verbinding</string>
+    <string name="usb_open">Instellingen openen</string>
+    <string name="usb_instructions">Zet de auto stil. Ontgrendel je telefoon, tik op de USB-melding en kies Bestandsoverdracht / Android Auto bij een vertrouwde verbinding. AAIdrive kan dit niet zelf instellen.\n\nOpent alleen het algemene instellingenmenu? Gebruik dan de USB-melding. Standaard USB-configuratie onder Ontwikkelaarsopties geldt voor alle USB-verbindingen, niet alleen voor deze auto. USB-debugging is niet nodig.</string>
+</resources>

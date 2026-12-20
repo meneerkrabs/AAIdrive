@@ -1,6 +1,8 @@
 package me.hufman.androidautoidrive.phoneui.fragments
 
 import android.app.Activity
+import me.hufman.androidautoidrive.road.RoadActivity
+import me.hufman.androidautoidrive.road.RoadService
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.widget.Button
@@ -61,7 +63,8 @@ class NavigationPageFragment: Fragment() {
 			button.setText(if (sharing) R.string.live_map_stop else R.string.live_map_action)
 		}
 		button.setOnClickListener {
-			if (MapProjectionService.active.value == true) MapProjectionService.stop(requireContext())
+			if (RoadService.active) Toast.makeText(requireContext(), R.string.road_busy, Toast.LENGTH_LONG).show()
+			else if (MapProjectionService.active.value == true) MapProjectionService.stop(requireContext())
 			else try {
 				val owner = me.hufman.androidautoidrive.projection.MapFrames.owner
 				if (owner == null) {
@@ -138,6 +141,9 @@ class NavigationPageFragment: Fragment() {
 		}
 		fun phoneDestination() = selectedResult?.location?.let { "${it.latitude},${it.longitude}" }
 				?: autocomplete.text.toString()
+		binding.root.findViewById<View>(R.id.openRoad).setOnClickListener {
+			startActivity(Intent(requireContext(), RoadActivity::class.java).putExtra("destination", phoneDestination()))
+		}
 		binding.root.findViewById<View>(R.id.startPhoneMaps).setOnClickListener {
 			launch("com.google.android.apps.maps", PhoneRoute.maps(phoneDestination()))
 		}

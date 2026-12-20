@@ -18,7 +18,9 @@ import me.hufman.androidautoidrive.carapp.FullImageView
 private const val APP_ID = "androidautoidrive.guidance"
 private const val IDENT = "me.hufman.$APP_ID"
 
-/** A single read-only RHMI image. Only an explicit open requests car focus. */
+private const val CENTER = 3
+
+/** Read-only by default. Only an explicit open requests state focus. */
 class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray, assets: CarAppResources,
                   dimensions: RHMIDimensions, name: String, icon: ByteArray,
                   private val render: (Int, Int) -> ByteArray) {
@@ -28,6 +30,13 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 	private val state: RHMIState
 	private val image: RHMIModel.RaImageModel
 	private val focus: FocusTriggerController
+	private val handle: Int
+	private val input: RHMIComponent.List
+	private class Controls(val zoom: (Int) -> Unit, val repeatTurn: () -> Unit)
+	private var controls: Controls? = null
+	private var inputReady = false
+	private var initialSelection = true
+	private var stateFocused = false // open() permits rendering before actual HMI focus
 	private var active = false
 	private var disconnected = false
 	private val generation = java.util.concurrent.atomic.AtomicLong()
@@ -38,7 +47,7 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 			val challenge = connection.sas_certificate(certificate)
 			connection.sas_login(sign(challenge))
 			val description = requireNotNull(assets.getUiDescription()).use { it.readBytes() }
-			val handle = connection.rhmi_create(null, BMWRemoting.RHMIMetaData(IDENT, BMWRemoting.VersionInfo(0, 1, 0), IDENT, "me.hufman"))
+			handle = connection.rhmi_create(null, BMWRemoting.RHMIMetaData(IDENT, BMWRemoting.VersionInfo(0, 1, 0), IDENT, "me.hufman"))
 			connection.rhmi_setResourceCached(handle, BMWRemoting.RHMIResourceType.DESCRIPTION, description.inputStream())
 			connection.rhmi_setResourceCached(handle, BMWRemoting.RHMIResourceType.IMAGEDB, assets.getImagesDB("common"))
 			connection.rhmi_initialize(handle)
@@ -46,6 +55,7 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 			app.loadFromXML(description)
 			state = app.states.values.first { FullImageView.fits(it) }
 			focus = FocusTriggerController(app.events.values.filterIsInstance<RHMIEvent.FocusEvent>().first()) {}
+			input = state.componentsList.filterIsInstance<RHMIComponent.List>().first()
 			val component = state.componentsList.filterIsInstance<RHMIComponent.Image>().first()
 			image = requireNotNull(component.getModel()?.asRaImageModel())
 			state.getTextModel()?.asRaDataModel()?.value = name
@@ -68,6 +78,9 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 					// Losing focus must not discard an in-flight privacy clear. The active
 					// check still rejects ordinary frames. Regaining focus starts a new render.
 					active = focused && !disconnected
+					val gainedFocus = active && !stateFocused
+					stateFocused = active
+					if (gainedFocus && controls != null) centerInput(initial = true)
 					if (active) generation.incrementAndGet()
 				}
 				if (focused) refresh()
@@ -85,6 +98,76 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 		} catch (e: Exception) {
 			disconnect()
 			throw e
+		}
+	}
+
+	/** Callbacks run on the RHMI listener thread. Clockwise is +1. */
+	fun setMapControls(zoom: (Int) -> Unit, repeatTurn: () -> Unit) {
+		synchronized(connection) {
+			if (disconnected) return
+			try {
+				if (!inputReady) {
+					val select = input.getSelectAction()?.asRAAction() ?: return
+					val click = input.getAction()?.asRAAction() ?: return
+					val model = input.getModel()?.asRaListModel() ?: return
+					// Same off-screen rotary list as FullImageView, without bookmark navigation.
+					input.setProperty(PropertyId.POSITION_X.id, -50000)
+					input.setProperty(PropertyId.POSITION_Y.id, 0)
+					model.value = RHMIModel.RaListModel.RHMIListConcrete(3).apply {
+						for (i in -CENTER..CENTER) addRow(arrayOf(i.toString(), "", ""))
+					}
+					connection.rhmi_addActionEventHandler(handle, IDENT, select.id)
+					connection.rhmi_addActionEventHandler(handle, IDENT, click.id)
+					inputReady = true
+				}
+				val attaching = controls == null
+				if (attaching) input.setVisible(true)
+				controls = Controls(zoom, repeatTurn)
+				if (attaching && stateFocused) centerInput(initial = true)
+			} catch (_: Exception) {
+				Log.w("GuidanceApp", "Could not enable map controls")
+			}
+		}
+	}
+
+	fun clearMapControls() {
+		synchronized(connection) {
+			if (controls == null) return
+			controls = null
+			try {
+				input.setVisible(false)
+			} catch (_: Exception) {
+				Log.w("GuidanceApp", "Could not hide map controls")
+			}
+		}
+	}
+
+	private fun centerInput(initial: Boolean) {
+		initialSelection = initial
+		try {
+			focus.focusComponent(input, CENTER)
+		} catch (_: Exception) {
+			Log.w("GuidanceApp", "Could not center map controls")
+		}
+	}
+
+	private fun mapAction(actionId: Int, args: Map<*, *>?): (() -> Unit)? {
+		val current = controls ?: return null
+		if (!stateFocused) return null
+		return when (actionId) {
+			input.getAction()?.asRAAction()?.id -> {
+				if ((args?.get(43.toByte()) as? Number)?.toInt() == 2) null else current.repeatTurn
+			}
+			input.getSelectAction()?.asRAAction()?.id -> {
+				val row = (args?.get(1.toByte()) as? Number)?.toInt() ?: return null
+				// Some units announce row zero before centering; others never echo the center.
+				if (row !in 0..2 * CENTER || (initialSelection && row == 0)) return null
+				initialSelection = false
+				if (row == CENTER) return null
+				centerInput(initial = false)
+				return { current.zoom(if (row > CENTER) 1 else -1) }
+			}
+			else -> null
 		}
 	}
 
@@ -122,6 +205,8 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 		synchronized(connection) {
 			if (disconnected) return
 			disconnected = true
+			controls = null
+			stateFocused = false
 			active = false
 		}
 		try {
@@ -136,8 +221,16 @@ class GuidanceApp(status: IDriveConnectionStatus, sign: (ByteArray) -> ByteArray
 		}
 
 		override fun rhmi_onActionEvent(handle: Int?, ident: String?, actionId: Int?, args: MutableMap<*, *>?) {
-			synchronized(connection) {
-				if (!disconnected) connection.rhmi_ackActionEvent(handle, actionId, 1, true)
+			try {
+				val callback = synchronized(connection) {
+					if (disconnected || handle != this@GuidanceApp.handle || actionId == null) return
+					connection.rhmi_ackActionEvent(handle, actionId, 1, true)
+					mapAction(actionId, args)
+				}
+				// Never hold the remoting lock across service callbacks.
+				callback?.invoke()
+			} catch (_: Exception) {
+				Log.w("GuidanceApp", "Could not handle guidance action")
 			}
 		}
 
