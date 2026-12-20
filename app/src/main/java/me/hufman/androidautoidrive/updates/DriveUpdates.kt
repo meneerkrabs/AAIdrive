@@ -10,7 +10,8 @@ import me.hufman.androidautoidrive.BuildConfig
 import me.hufman.androidautoidrive.R
 import java.io.File
 
-internal data class UpdateState(val asset: UpdateAsset? = null, val message: Int = 0, val busy: Boolean = false)
+internal data class UpdateState(val asset: UpdateAsset? = null, val message: Int = 0, val busy: Boolean = false,
+                               val manual: Boolean = false)
 
 internal class DriveUpdates(app: Application) : AndroidViewModel(app) {
 	private val prefs = app.getSharedPreferences("drive_updates", 0)
@@ -18,6 +19,18 @@ internal class DriveUpdates(app: Application) : AndroidViewModel(app) {
 	var automatic: Boolean
 		get() = prefs.getBoolean("automatic", true)
 		set(value) { prefs.edit().putBoolean("automatic", value).apply() }
+
+	fun offer(connected: Boolean, foreground: Boolean): UpdateAsset? {
+		val current = state.value ?: return null
+		return current.asset?.takeIf {
+			shouldOfferUpdate(automatic, connected, foreground, current, prefs.getString("prompt_version", null),
+				prefs.getLong("prompt_time", 0L), System.currentTimeMillis())
+		}
+	}
+
+	fun remindTomorrow(asset: UpdateAsset) {
+		prefs.edit().putString("prompt_version", asset.version).putLong("prompt_time", System.currentTimeMillis()).apply()
+	}
 
 	private fun select(json: String) = UpdateAsset.select(json, BuildConfig.VERSION_NAME, Build.SUPPORTED_ABIS.toList())
 
@@ -46,7 +59,7 @@ internal class DriveUpdates(app: Application) : AndroidViewModel(app) {
 					val asset = select(json)
 					if (asset != null) {
 						cache.writeText(json)
-						UpdateState(asset)
+						UpdateState(asset, manual = manual)
 					} else UpdateState(message = R.string.update_latest)
 				}
 			} catch (e: Exception) {

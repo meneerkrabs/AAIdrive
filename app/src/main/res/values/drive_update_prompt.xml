@@ -1,0 +1,6 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="update_prompt_title">New version available: %1$s</string>
+    <string name="update_prompt_message">Would you like to install the latest version of AAIdrive+? Android will ask you to confirm.</string>
+    <string name="update_later">Later</string>
+    <string name="update_now">Update now</string>
+</resources>

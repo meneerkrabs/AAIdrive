@@ -1,0 +1,6 @@
+<resources>
+    <string name="update_prompt_title">Nieuwe versie beschikbaar: %1$s</string>
+    <string name="update_prompt_message">Wil je de nieuwste versie van AAIdrive+ installeren? Android vraagt je nog om toestemming.</string>
+    <string name="update_later">Later</string>
+    <string name="update_now">Nu bijwerken</string>
+</resources>

@@ -25,6 +25,14 @@ class SettingsPageFragment: Fragment() {
 		return binding.root
 	}
 
+	override fun onResume() {
+		super.onResume()
+		// Use the very same cancelable, verified flow as a manual tap, including Android permission.
+		if ((requireActivity() as NavHostActivity).takeUpdateRequest()) {
+			requireView().findViewById<View>(R.id.updateInstall).performClick()
+		}
+	}
+
 	private fun bindUpdates(binding: SettingsPageBinding) {
 		val host = requireActivity() as NavHostActivity
 		val updates = host.updates
@@ -50,7 +58,7 @@ class SettingsPageFragment: Fragment() {
 				download?.cancel()
 				return@setOnClickListener
 			}
-			fun canPrompt() = isResumed && !host.isFinishing && !host.vehicleConnected
+			fun canPrompt() = isResumed && !host.isFinishing && !host.updateBlocked
 			if (!canPrompt()) {
 				updates.state.value = UpdateState(asset, R.string.update_vehicle)
 				return@setOnClickListener
