@@ -391,15 +391,22 @@ class NotificationApp(val iDriveConnectionStatus: IDriveConnectionStatus, val se
 					viewList.showNotification(sbn)
 				}
 
-				val played = if (notificationSettings.shouldPlaySound()) {
-					audioPlayer.requestDuck()
-					audioPlayer.playRingtone(sbn.soundUri)
-				} else false
-
-				if (played) {
-					Thread.sleep(3000)
+				if (notificationSettings.shouldPlaySound()) {
+					val tone = sbn.soundUri?.let { audioPlayer.prepareRingtone(it) }
+					if (tone != null) {
+						try {
+							if (audioPlayer.requestDuck() && audioPlayer.playRingtone(tone)) Thread.sleep(3000)
+						} catch (_: InterruptedException) {
+							Thread.currentThread().interrupt()
+							return
+						} catch (_: RuntimeException) {
+							// The audio service may disappear. Keep visual notifications working.
+						} finally {
+							try { tone.stop() } catch (_: RuntimeException) { /* Already disconnected */ }
+							audioPlayer.releaseDuck()
+						}
+					}
 				}
-				audioPlayer.releaseDuck()
 				readoutInteractions.triggerPopupReadout(sbn)
 			}
 		}

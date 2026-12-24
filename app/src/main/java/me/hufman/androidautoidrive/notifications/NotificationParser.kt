@@ -69,19 +69,11 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 	/**
 	 * Runs this block if the phone is Oreo or newer
 	 */
-	inline fun <R> ifOreo(callable: () -> R): R? {
-		return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-			callable()
-		} else {
-			null
-		}
-	}
-
 	/**
 	 * Summarize an Android Notification into what should be shown in the car
 	 */
-	fun summarizeNotification(sbn: StatusBarNotification): CarNotification {
-		val parsed = summarizeContent(sbn)
+	fun summarizeNotification(sbn: StatusBarNotification, ranking: NotificationListenerService.Ranking? = null): CarNotification {
+		val parsed = summarizeContent(sbn, getNotificationSound(sbn.notification, ranking))
 		if (!isNavigation(sbn)) return parsed
 
 		// RHMI shows the title and only the last body line. Keep the provider's localized
@@ -115,7 +107,7 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 		return title
 	}
 
-	private fun summarizeContent(sbn: StatusBarNotification): CarNotification {
+	private fun summarizeContent(sbn: StatusBarNotification, soundUri: Uri?): CarNotification {
 		var title = notificationTitle(sbn.notification.extras)
 		var text:String? = null
 		var summary:String? = null
@@ -128,7 +120,7 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 		var pictureUri: String? = null
 
 		if (sbn.notification.getContentView() != null) {
-			val parsed = summarizedCustomNotification(sbn)
+			val parsed = summarizedCustomNotification(sbn, soundUri)
 			if (parsed != null) {
 				return parsed
 			}
@@ -199,7 +191,6 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 				?.filter {it.title?.isNotBlank() == true}
 				?.map { CarNotification.Action.parse(it) } ?: emptyList()
 
-		val soundUri = getNotificationSound(sbn.notification)
 
 		val summarized = CarNotification(sbn.packageName, sbn.key, appName, icon, sbn.isClearable, actions,
 				title ?: "", text?.trim() ?: "",
@@ -230,7 +221,7 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 		return MessagingNotificationParsed(text, personIcon, pictureUri)
 	}
 
-	fun summarizedCustomNotification(sbn: StatusBarNotification): CarNotification? {
+	private fun summarizedCustomNotification(sbn: StatusBarNotification, soundUri: Uri?): CarNotification? {
 		val appName = phoneAppResources.getAppName(sbn.packageName)
 		val appIcon = phoneAppResources.getIconDrawable(sbn.notification.smallIcon)
 		val smallIcon = phoneAppResources.getIconDrawable(sbn.notification.smallIcon)
@@ -264,20 +255,24 @@ class NotificationParser(val notificationManager: NotificationManager, val phone
 
 		return CarNotification(sbn.packageName, sbn.key, appName, smallIcon, sbn.isClearable,
 				actions, title, lines.joinToString("\n"), appIcon, sidePicture, picture, null,
-				getNotificationSound(sbn.notification))
+				soundUri)
 	}
 
 	@Suppress("DEPRECATION")
-	fun getNotificationSound(notification: Notification): Uri {
-		val channelSoundUri = ifOreo { getChannelSound(notification) }
-		return notification.sound ?: channelSoundUri ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-	}
-
-	@RequiresApi(Build.VERSION_CODES.O)
-	fun getChannelSound(notification: Notification): Uri? {
-		val channelId = notification.channelId
-		val channel = notificationManager.getNotificationChannel(channelId)
-		return channel?.sound
+	private fun getNotificationSound(notification: Notification, ranking: NotificationListenerService.Ranking?): Uri? {
+		// NotificationManager looks up our own channels, not the sender's. A known silent
+		// channel must not be replaced by a default sound (or take audio focus).
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+			val channel = ranking?.channel
+			if (channel != null) {
+				val tone = channel.sound ?: return null
+				if (channel.id != android.app.NotificationChannel.DEFAULT_CHANNEL_ID) return tone
+				return if (notification.defaults and Notification.DEFAULT_SOUND != 0) tone else notification.sound
+			}
+		}
+		return if (notification.defaults and Notification.DEFAULT_SOUND != 0) {
+			RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+		} else notification.sound
 	}
 
 	fun shouldPopupNotification(sbn: StatusBarNotification?, ranking: NotificationListenerService.Ranking?): Boolean {

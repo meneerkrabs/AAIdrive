@@ -152,6 +152,11 @@ class NavigationPageFragment: Fragment() {
 		val autocomplete = binding.root.findViewById<AutoCompleteTextView>(R.id.txtNavigationAddress)
 		autocomplete.setAdapter(adapter)
 		bindLiveMap(binding.root)
+		binding.root.findViewById<View>(R.id.driveAudio).setOnClickListener {
+			if (!childFragmentManager.isStateSaved && childFragmentManager.findFragmentByTag("driveAudio") == null) {
+				DriveAudioDialog().showNow(childFragmentManager, "driveAudio")
+			}
+		}
 		fun launch(provider: String?, uri: String?, allowLauncher: Boolean = false, secondary: String? = null) {
 			if (uri == null && (!allowLauncher || autocomplete.text.isNotBlank())) {
 				autocomplete.error = getString(if (autocomplete.text.isBlank()) R.string.drive_enter_address else R.string.drive_bad_target)

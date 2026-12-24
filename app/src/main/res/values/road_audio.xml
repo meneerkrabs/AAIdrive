@@ -1,0 +1,27 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="drive_audio_title">In-car audio</string>
+    <string name="drive_audio_refresh">Refresh</string>
+    <string name="drive_audio_button">Check audio and Spotify</string>
+    <string name="drive_audio_bt">Bluetooth</string>
+    <string name="drive_audio_usb">USB audio</string>
+    <string name="drive_audio_phone">phone</string>
+    <string name="drive_audio_unknown">unknown</string>
+    <string name="drive_audio_other">other output</string>
+    <string name="drive_audio_multi">multiple outputs</string>
+    <string name="drive_audio_playing">playing</string>
+    <string name="drive_audio_stopped">stopped</string>
+    <string name="drive_audio_paused">paused</string>
+    <string name="drive_audio_buffer">buffering</string>
+    <string name="drive_audio_remote">remote playback</string>
+    <string name="drive_audio_nosession">no session found</string>
+    <string name="drive_audio_noaccess">status unavailable</string>
+    <string name="drive_audio_head">Expected Android output</string>
+    <string name="drive_audio_details">Guidance: %1$s\nMedia: %2$s\nSpotify: %3$s</string>
+    <string name="drive_audio_call">AAIdrive guidance is silent during a call.</string>
+    <string name="drive_audio_muted">Media volume is at zero.</string>
+    <string name="drive_audio_hint">While parked, select the car as your media output on the phone. Enable Media audio for its Bluetooth connection and select the right phone in the car. Calls or USB charging alone are not enough.</string>
+    <string name="drive_audio_nav">Google Maps and Waze control their own voice output. Check Bluetooth voice settings in the navigation app.</string>
+    <string name="drive_audio_adjusted">With these outputs, AAIdrive will try the media path for the next prompt.</string>
+    <string name="drive_audio_off">AAIdrive spoken directions are off.</string>
+    <string name="drive_audio_unavailable">Open Bluetooth settings on your phone.</string>
+</resources>

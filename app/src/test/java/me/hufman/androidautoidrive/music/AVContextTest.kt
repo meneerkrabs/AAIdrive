@@ -14,6 +14,7 @@ import me.hufman.androidautoidrive.carapp.ConcreteAMAppInfo
 import me.hufman.androidautoidrive.carapp.AMAppList
 import me.hufman.androidautoidrive.carapp.AMCategory
 import me.hufman.androidautoidrive.carapp.music.MusicApp
+import me.hufman.androidautoidrive.carapp.music.AVContextHandler
 import me.hufman.androidautoidrive.carapp.music.MusicAppMode
 import me.hufman.androidautoidrive.carapp.music.MusicImageIDsMultimedia
 import me.hufman.androidautoidrive.utils.GraphicsHelpers
@@ -271,6 +272,143 @@ class AVContextTest {
 		verify(musicController).startRewind()
 		mockClient.av_multimediaButtonEvent(1, BMWRemoting.AVButtonEvent.AV_EVENT_SKIP_LONG_STOP)
 		verify(musicController).stopSeeking()
+	}
+
+	@Test fun staleGrantCannotArmSecondPauseButFreshGrantCan() {
+		val client = playingSpotify()
+		client.av_connectionDeactivated(0, entertainment)
+		verify(musicController).pause()
+		clearInvocations(musicController)
+		client.av_connectionGranted(7, entertainment)
+		client.av_connectionDeactivated(0, entertainment)
+		verify(musicController, never()).pause()
+		client.av_connectionGranted(0, entertainment)
+		client.av_connectionDeactivated(0, entertainment)
+		verify(musicController).pause()
+	}
+
+
+	@Test fun sameHandlePlayWithoutAnotherGrantAcceptsTheNextDeactivation() {
+		val client = playingSpotify()
+		client.av_connectionDeactivated(0, entertainment)
+		verify(musicController).pause()
+		clearInvocations(musicController)
+		client.av_requestPlayerState(0, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY)
+		verify(musicController).play()
+		client.av_connectionDeactivated(0, entertainment)
+		verify(musicController).pause()
+	}
+
+	@Test fun reconnectUsesTheEarlyGrantUntilALocalHandleExists() {
+		val server = MockBMWRemotingServer()
+		IDriveConnection.mockRemotingServer = server
+		val mode = mock<MusicAppMode> { on { shouldRequestAudioContext() } doReturn false }
+		MusicApp(iDriveConnectionStatus, securityAccess, carAppResources, MusicImageIDsMultimedia,
+			phoneAppResources, graphicsHelpers, musicAppDiscovery, musicController, mode)
+		val client = IDriveConnection.mockRemotingClient as BMWRemotingClient
+		client.av_requestPlayerState(7, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_STOP)
+		verify(musicController, never()).pause()
+		client.av_connectionGranted(2, entertainment)
+		client.av_requestPlayerState(2, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY)
+		verify(musicController).play()
+		client.av_requestPlayerState(7, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_STOP)
+		verify(musicController, never()).pause()
+		client.av_connectionDeactivated(2, entertainment)
+		verify(musicController).pause()
+	}
+
+	private fun playingSpotify(): BMWRemotingClient {
+		val server = MockBMWRemotingServer()
+		IDriveConnection.mockRemotingServer = server
+		val mode = mock<MusicAppMode> { on { shouldRequestAudioContext() } doReturn true }
+		whenever(iDriveConnectionStatus.instanceId) doReturn 9
+		val app = MusicApp(iDriveConnectionStatus, securityAccess, carAppResources, MusicImageIDsMultimedia,
+			phoneAppResources, graphicsHelpers, musicAppDiscovery, musicController, mode)
+		val spotify = MusicAppInfo("Spotify", mock(), "com.spotify.music", null)
+		app.avContext.av_requestContext(spotify)
+		verify(musicController).connectAppManually(spotify)
+		assertEquals(0, app.avContext.avHandle)
+		val client = IDriveConnection.mockRemotingClient as BMWRemotingClient
+		client.av_connectionGranted(0, entertainment)
+		client.av_requestPlayerState(0, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY)
+		verify(musicController).play()
+		return client
+	}
+
+	private val entertainment = BMWRemoting.AVConnectionType.AV_CONNECTION_TYPE_ENTERTAINMENT
+
+	@Test fun delayedStopOrPauseAfterReleaseCannotPausePhonePlayback() {
+		for (stop in listOf(BMWRemoting.AVPlayerState.AV_PLAYERSTATE_STOP,
+			BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PAUSE)) {
+			clearInvocations(musicController)
+			val client = playingSpotify()
+			client.av_connectionDeactivated(0, entertainment)
+			verify(musicController).pause()
+			clearInvocations(musicController)
+			// Local playback may have resumed independently while the car was disconnected.
+			client.av_requestPlayerState(0, entertainment, stop)
+			verify(musicController, never()).pause()
+			client.av_requestPlayerState(0, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY)
+			client.av_requestPlayerState(0, entertainment, stop)
+			verify(musicController).pause()
+		}
+	}
+
+	@Test fun replacingAnEarlyGrantInvalidatesQueuedPlayback() {
+		val ctx = mock<Context>()
+		val sessions = mock<android.media.session.MediaSessionManager>()
+		whenever(ctx.getSystemService(android.media.session.MediaSessionManager::class.java)) doReturn sessions
+		val handler = mock<android.os.Handler>()
+		val pending = ArrayList<Runnable>()
+		whenever(handler.post(any())) doAnswer { pending.add(it.getArgument(0)) }
+		val player = mock<me.hufman.androidautoidrive.music.controllers.MusicAppController> {
+			on { getPlaybackPosition() } doReturn PlaybackPosition(true, false, 0, 0, 0)
+		}
+		val actual = MusicController(ctx, handler)
+		actual.currentAppController = player
+		val mode = mock<MusicAppMode> { on { shouldRequestAudioContext() } doReturn true }
+		val av = AVContextHandler(iDriveConnectionStatus, MockBMWRemotingServer(), actual, graphicsHelpers, mode)
+		av.av_connectionGranted(7)
+		av.av_requestPlayerState(7, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY)
+		av.av_requestPlayerState(7, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_STOP)
+		assertEquals(2, pending.size)
+		whenever(iDriveConnectionStatus.instanceId) doReturn 9
+		av.createAvHandle()
+		assertEquals(0, av.avHandle)
+		pending.forEach { it.run() }
+		verify(player, never()).play()
+		verify(player, never()).pause()
+		assertEquals(false, actual.desiredPlayback)
+		pending.clear()
+		av.av_connectionGranted(0)
+		av.av_requestPlayerState(0, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY)
+		pending.single().run()
+		verify(player).play()
+	}
+
+	@Test fun foreignDeactivationMustNotPauseSpotify() {
+		val client = playingSpotify()
+		client.av_connectionDeactivated(7, entertainment)
+		verify(musicController, never()).pause()
+		client.av_connectionDeactivated(0, entertainment)
+		verify(musicController).pause()
+	}
+
+	@Test fun foreignStopMustNotPauseSpotify() {
+		val client = playingSpotify()
+		client.av_requestPlayerState(7, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_STOP)
+		verify(musicController, never()).pause()
+		client.av_requestPlayerState(0, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_STOP)
+		verify(musicController).pause()
+	}
+
+	@Test fun duplicateDeactivationMustNotSendAnotherPause() {
+		val client = playingSpotify()
+		client.av_connectionDeactivated(0, entertainment)
+		verify(musicController).pause()
+		clearInvocations(musicController)
+		client.av_connectionDeactivated(0, entertainment)
+		verify(musicController, never()).pause()
 	}
 
 	/** Test behavior around resuming playback on a fresh start */

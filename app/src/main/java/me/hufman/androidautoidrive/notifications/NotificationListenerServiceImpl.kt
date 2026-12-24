@@ -212,10 +212,12 @@ class NotificationListenerServiceImpl: NotificationListenerService() {
 			Log.w(TAG, "Unable to fetch active notifications: ${e.javaClass.simpleName}")
 			emptyArray()
 		}
+		val soundRanking = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && rankings != null) Ranking() else null
 		val current = notifications.mapNotNull { sbn ->
 			try {
 				if (!notificationParser.shouldShowNotification(sbn)) return@mapNotNull null
-				notificationParser.summarizeNotification(sbn).takeUnless { it.isNavigation && it.title.isBlank() }
+				val entry = soundRanking?.let { rankings?.lookup(sbn.key, it) }
+				notificationParser.summarizeNotification(sbn, entry).takeUnless { it.isNavigation && it.title.isBlank() }
 			} catch (e: RuntimeException) {
 				// A malformed notification must not freeze other apps' updates or removals.
 				Log.w(TAG, "Unable to parse notification: ${e.javaClass.simpleName}")

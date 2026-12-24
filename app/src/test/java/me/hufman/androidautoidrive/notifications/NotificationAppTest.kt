@@ -75,7 +75,7 @@ class NotificationAppTest {
 	}
 
 	val carNotificationController = mock<CarNotificationController> {}
-	val audioPlayer = mock<AudioPlayer>()
+	val audioPlayer = mock<AudioPlayer> { on { requestDuck() } doReturn true }
 	val readoutController = mock<ReadoutController>()
 	val appSettings = MockAppSettings()
 	val notificationSettings = mock<NotificationSettings> {
@@ -738,8 +738,145 @@ class NotificationAppTest {
 		assertNull(rankings.lookup("second", previous))
 	}
 
+	private fun sendAudioAlert() {
+		IDriveConnection.mockRemotingServer = MockBMWRemotingServer()
+		val app = NotificationApp(iDriveConnectionStatus, securityAccess, carAppResources, phoneAppResources,
+			graphicsHelpers, carNotificationController, audioPlayer, notificationSettings)
+		app.notificationListener.onNotification(createNotificationObject("Message", "Example"))
+	}
+
+	@Test fun unavailableRingtoneDoesNotRequestFocus() {
+		sendAudioAlert()
+		verify(audioPlayer, never()).requestDuck()
+	}
+
+	@Suppress("DEPRECATION")
+	@Test fun oldAndroidDenialAndReleaseUseTheSameListener() {
+		setFinalStatic(Build.VERSION::class.java.getField("SDK_INT"), 25)
+		val manager = mock<android.media.AudioManager>()
+		val context = mock<android.content.Context> { on { getSystemService(android.media.AudioManager::class.java) } doReturn manager }
+		val player = AudioPlayer(context)
+		whenever(manager.requestAudioFocus(any(), any(), any())).thenReturn(0, 1)
+		assertFalse(player.requestDuck())
+		player.releaseDuck()
+		verify(manager).abandonAudioFocus(any())
+		assertTrue(player.requestDuck())
+		player.releaseDuck()
+		val listeners = argumentCaptor<android.media.AudioManager.OnAudioFocusChangeListener>()
+		verify(manager, times(2)).requestAudioFocus(listeners.capture(), any(), any())
+		verify(manager).abandonAudioFocus(same(listeners.firstValue))
+		verify(manager).abandonAudioFocus(same(listeners.lastValue))
+	}
+
+	@Suppress("DEPRECATION")
+	@Test fun expiredFocusListenerCannotStopTheNextTone() {
+		setFinalStatic(Build.VERSION::class.java.getField("SDK_INT"), 25)
+		val manager = mock<android.media.AudioManager>()
+		val context = mock<android.content.Context> { on { getSystemService(android.media.AudioManager::class.java) } doReturn manager }
+		val player = AudioPlayer(context)
+		whenever(manager.requestAudioFocus(any(), any(), any())) doReturn 1
+		assertTrue(player.requestDuck())
+		player.releaseDuck()
+		assertTrue(player.requestDuck())
+		val listeners = argumentCaptor<android.media.AudioManager.OnAudioFocusChangeListener>()
+		verify(manager, times(2)).requestAudioFocus(listeners.capture(), any(), any())
+		val active = mock<android.media.Ringtone>()
+		player.playRingtone(active)
+		listeners.firstValue.onAudioFocusChange(-1)
+		verify(active, never()).stop()
+		listeners.lastValue.onAudioFocusChange(-1)
+		verify(active).stop()
+		player.releaseDuck()
+	}
+
+	@Test fun deniedFocusDoesNotStartAnAlert() {
+		val tone = mock<android.media.Ringtone>()
+		whenever(audioPlayer.prepareRingtone(any())) doReturn tone
+		whenever(audioPlayer.requestDuck()) doReturn false
+		sendAudioAlert()
+		verify(audioPlayer, never()).playRingtone(any())
+	}
+
+	@Test fun playbackFailureReleasesFocus() {
+		val tone = mock<android.media.Ringtone>()
+		whenever(audioPlayer.prepareRingtone(any())) doReturn tone
+		whenever(audioPlayer.playRingtone(any())).thenThrow(IllegalStateException("interrupted"))
+		sendAudioAlert()
+		verify(audioPlayer).requestDuck()
+		inOrder(tone, audioPlayer) {
+			verify(tone).stop()
+			verify(audioPlayer).releaseDuck()
+		}
+	}
+
+	@Test fun fallbackChannelDoesNotEnableSilentLegacyMessages() {
+		setFinalStatic(Build.VERSION::class.java.getField("SDK_INT"), 30)
+		val sbn = createNotification("Hello", "Title", "Text", "Summary", true)
+		val fallback = mock<Uri>()
+		val channel = mock<android.app.NotificationChannel> {
+			on { id } doReturn android.app.NotificationChannel.DEFAULT_CHANNEL_ID
+			on { sound } doReturn fallback
+		}
+		val ranking = mock<NotificationListenerService.Ranking> { on { this.channel } doReturn channel }
+		val parser = NotificationParser(mock(), phoneAppResources, mock())
+		@Suppress("DEPRECATION")
+		sbn.notification.sound = null
+		@Suppress("DEPRECATION")
+		sbn.notification.defaults = Notification.DEFAULT_VIBRATE
+		assertNull(parser.summarizeNotification(sbn, ranking).soundUri)
+		@Suppress("DEPRECATION")
+		sbn.notification.defaults = Notification.DEFAULT_SOUND
+		assertSame(fallback, parser.summarizeNotification(sbn, ranking).soundUri)
+	}
+
+	@Test fun legacyFallbackChannelKeepsPerMessageToneButHonoursSilence() {
+		setFinalStatic(Build.VERSION::class.java.getField("SDK_INT"), 30)
+		val sbn = createNotification("Hello", "Title", "Text", "Summary", true)
+		val explicit = mock<Uri>()
+		@Suppress("DEPRECATION")
+		sbn.notification.sound = explicit
+		val channel = mock<android.app.NotificationChannel> {
+			on { id } doReturn android.app.NotificationChannel.DEFAULT_CHANNEL_ID
+		}
+		val ranking = mock<NotificationListenerService.Ranking> { on { this.channel } doReturn channel }
+		val parser = NotificationParser(mock(), phoneAppResources, mock())
+		assertNull(parser.summarizeNotification(sbn, ranking).soundUri)
+		val default = mock<Uri>()
+		whenever(channel.sound) doReturn default
+		assertSame(explicit, parser.summarizeNotification(sbn, ranking).soundUri)
+		@Suppress("DEPRECATION")
+		sbn.notification.defaults = Notification.DEFAULT_SOUND
+		assertSame(default, parser.summarizeNotification(sbn, ranking).soundUri)
+	}
+
+	@Test fun senderChannelSilenceWinsOverLegacyNotificationSound() {
+		setFinalStatic(Build.VERSION::class.java.getField("SDK_INT"), 30)
+		val notification = createNotification("Message", "Title", "Body", "Summary", true)
+		@Suppress("DEPRECATION")
+		notification.notification.sound = mock()
+		val channel = mock<android.app.NotificationChannel>()
+		val ranking = mock<NotificationListenerService.Ranking> { on { this.channel } doReturn channel }
+		val parser = NotificationParser(mock(), phoneAppResources, mock())
+		assertNull(parser.summarizeNotification(notification, ranking).soundUri)
+		val tone = mock<Uri>()
+		whenever(channel.sound) doReturn tone
+		assertSame(tone, parser.summarizeNotification(notification, ranking).soundUri)
+	}
+
+	@Test fun silentNotificationDoesNotInterruptPlayback() {
+		IDriveConnection.mockRemotingServer = MockBMWRemotingServer()
+		val app = NotificationApp(iDriveConnectionStatus, securityAccess, carAppResources, phoneAppResources,
+			graphicsHelpers, carNotificationController, audioPlayer, notificationSettings)
+		val silent = CarNotification("app", "silent", "App", null, true, emptyList(), "Title", "Text",
+			null, null, null, null, null)
+		app.notificationListener.onNotification(silent)
+		verifyNoInteractions(audioPlayer)
+	}
+
 	@Test
 	fun testPopupStatusbar() {
+		val tone = mock<android.media.Ringtone>()
+		whenever(audioPlayer.prepareRingtone(any())) doReturn tone
 		val mockServer = MockBMWRemotingServer()
 		IDriveConnection.mockRemotingServer = mockServer
 		val app = NotificationApp(iDriveConnectionStatus, securityAccess, carAppResources, phoneAppResources, graphicsHelpers, carNotificationController, audioPlayer, notificationSettings)
@@ -766,6 +903,8 @@ class NotificationAppTest {
 
 	@Test
 	fun testPopupNewNotification() {
+		val tone = mock<android.media.Ringtone>()
+		whenever(audioPlayer.prepareRingtone(any())) doReturn tone
 		val mockServer = MockBMWRemotingServer()
 		IDriveConnection.mockRemotingServer = mockServer
 		val app = NotificationApp(iDriveConnectionStatus, securityAccess, carAppResources, phoneAppResources, graphicsHelpers, carNotificationController, audioPlayer, notificationSettings)

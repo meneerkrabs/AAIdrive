@@ -49,7 +49,8 @@ class MusicController(val context: Context, val handler: Handler): CoroutineScop
 	var currentAppController: MusicAppController? = null
 
 	var listener: Runnable? = null
-	var desiredPlayback = false  // if we should start playback as soon as connected
+	@Volatile private var playbackSession = Any()
+	@Volatile var desiredPlayback = false  // if we should start playback as soon as connected
 	var triggeredPlayback = false   // whether we have triggered playback on a fresh connection
 	var triggeredAttempts = 0     // only try to trigger playback a certain number of times
 
@@ -184,11 +185,20 @@ class MusicController(val context: Context, val handler: Handler): CoroutineScop
 	}
 
 	/* Controls */
+	// A provisional connection can be replaced before the queued media actions execute.
+	internal fun invalidatePlaybackRequests() {
+		playbackSession = Any()
+		desiredPlayback = false
+	}
+
 	fun play() {
+		val session = playbackSession
 		desiredPlayback = true
 		asyncControl { controller ->
 			// some apps interrupt the audio when already playing during play()
-			if (getPlaybackPosition().isPaused) {
+			if (session !== playbackSession) return@asyncControl
+			// Reading position can itself block on the old media session.
+			if (getPlaybackPosition().isPaused && session === playbackSession) {
 				controller.play()
 			}
 		}
@@ -196,9 +206,12 @@ class MusicController(val context: Context, val handler: Handler): CoroutineScop
 	fun playFromSearch(search: String) = asyncControl { controller ->
 		controller.playFromSearch(search)
 	}
-	fun pause() = asyncControl { controller ->
+	fun pause() {
+		val session = playbackSession
 		desiredPlayback = false
-		controller.pause()
+		asyncControl { controller ->
+			if (session === playbackSession) controller.pause()
+		}
 	}
 	fun pauseSync() = withController { controller -> // all calls are already in the handler thread, don't go async
 		controller.pause()

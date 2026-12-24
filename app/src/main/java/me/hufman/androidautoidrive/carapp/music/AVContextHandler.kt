@@ -11,9 +11,15 @@ import me.hufman.androidautoidrive.utils.GraphicsHelpers
 class AVContextHandler(val iDriveConnectionStatus: IDriveConnectionStatus, val carConnection: BMWRemotingServer, val controller: MusicController, val graphicsHelpers: GraphicsHelpers, val musicAppMode: MusicAppMode) {
 	val MY_IDENT = "me.hufman.androidautoidrive.music"  // AM and AV ident string
 	val TAG = "AVContextHandler"
-	var avHandle: Int? = null
-	var currentContext = false  // whether we are the current playing app.. the car doesn't grantConnection if we are already connected
-	var currentState: BMWRemoting.AVPlayerState? = null // what state the car wishes we had
+	private val contextLock = Any()
+	private var earlyGrant: Int? = null
+	private var released = false
+	@Volatile var avHandle: Int? = null
+		private set
+	@Volatile var currentContext = false  // whether we are the current playing app.. the car doesn't grantConnection if we are already connected
+		private set
+	@Volatile var currentState: BMWRemoting.AVPlayerState? = null // what state the car wishes we had
+		private set
 
 	/**
 	 * Creates the avHandle
@@ -29,7 +35,18 @@ class AVContextHandler(val iDriveConnectionStatus: IDriveConnectionStatus, val c
 		} else if (musicAppMode.shouldRequestAudioContext()) {
 			Log.d(TAG, "instanceId == ${iDriveConnectionStatus.instanceId}")
 			synchronized(carConnection) {
-				avHandle = carConnection.av_create(instanceId, MY_IDENT)
+				if (avHandle != null) return
+				val created = carConnection.av_create(instanceId, MY_IDENT)
+				synchronized(contextLock) {
+					if (earlyGrant != null && earlyGrant != created) {
+						controller.invalidatePlaybackRequests()
+						currentState = null
+						currentContext = false
+						released = false
+					}
+					avHandle = created
+					earlyGrant = null
+				}
 			}
 			Log.d(TAG, "AV handle: $avHandle")
 		}
@@ -48,11 +65,10 @@ class AVContextHandler(val iDriveConnectionStatus: IDriveConnectionStatus, val c
 					Log.i(TAG, "avHandle is not set up yet, not requesting context")
 				}
 			}
-			if (currentContext && currentState == BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY
-					|| avHandle == null) {
-				// start playback if we are the current AV context
-				// or play anyways if we don't know the context yet
-				enactPlayerState(BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY)
+			synchronized(contextLock) {
+				if ((currentContext && currentState == BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY) || avHandle == null) {
+					enactPlayerState(BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY)
+				}
 			}
 		} else {
 			// acting as just a fancy controller for Bluetooth music, just play the app
@@ -60,9 +76,25 @@ class AVContextHandler(val iDriveConnectionStatus: IDriveConnectionStatus, val c
 		}
 	}
 
-	fun av_connectionGranted() {
+	// A reconnect can grant audio before av_create. Only that grant (or our own handle)
+	// identifies the session. Never treat an unknown session as a wildcard for STOP.
+	private fun matches(handle: Int?) = handle != null && handle == (avHandle ?: earlyGrant)
+
+	fun av_connectionGranted(handle: Int?) {
+		synchronized(contextLock) {
+			if (handle == null || (avHandle != null && avHandle != handle)) return
+			if (avHandle == null) {
+				if (currentContext && earlyGrant != handle) return
+				if (earlyGrant != null && earlyGrant != handle) {
+					controller.invalidatePlaybackRequests()
+					currentState = null
+				}
+				earlyGrant = handle
+			}
+			currentContext = true
+			released = false
+		}
 		Log.i(TAG, "Car declares current audio connection to us")
-		currentContext = true
 
 		val desiredAppInfo = controller.currentAppInfo
 		if (desiredAppInfo != null && controller.currentAppController == null) {
@@ -73,13 +105,23 @@ class AVContextHandler(val iDriveConnectionStatus: IDriveConnectionStatus, val c
 	}
 
 	fun av_requestPlayerState(handle: Int?, connectionType: BMWRemoting.AVConnectionType?, playerState: BMWRemoting.AVPlayerState?) {
-		Log.i(TAG, "Received requestPlayerState $playerState")
-		if (playerState != null) {
-			currentState = playerState
-			enactPlayerState(playerState)
-			// slightly cheating, telling the car that we are playing without being certain the app is connected
-			av_playerStateChanged(handle, connectionType, playerState)
+		if (playerState == null) return
+		synchronized(contextLock) {
+			if (!matches(handle)) return
+			// A matching explicit PLAY is authoritative: app switches can resume without a
+			// new grant and the car supplies no sequence number to distinguish a replay.
+			if (playerState == BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY) {
+				currentContext = true
+				released = false
+			}
+			// Acknowledge late STOP/PAUSE, but don't interrupt a new session on the phone.
+			if (!released) {
+				currentState = playerState
+				enactPlayerState(playerState)
+			}
 		}
+		// Never hold the state lock while making a synchronous call back to the head unit.
+		av_playerStateChanged(handle, connectionType, playerState)
 	}
 
 	private fun av_playerStateChanged(handle: Int?, connectionType: BMWRemoting.AVConnectionType?, playerState: BMWRemoting.AVPlayerState?) {
@@ -99,13 +141,15 @@ class AVContextHandler(val iDriveConnectionStatus: IDriveConnectionStatus, val c
 		}
 	}
 
-	fun av_connectionDeactivated() {
-		// the car is requesting the current app stop so that a different app can play
-		// either another app within our own app (which won't trigger connectionGranted)
-		// or another source entirely
-		Log.i(TAG, "Deactivating app currently-connected ${controller.currentAppInfo?.name}")
-		controller.pause()
-		currentContext = false
+	fun av_connectionDeactivated(handle: Int?) {
+		synchronized(contextLock) {
+			if (!currentContext || !matches(handle)) return
+			currentContext = false
+			released = true
+			controller.invalidatePlaybackRequests()
+			currentState = null
+			controller.pause()
+		}
 	}
 
 	fun av_multimediaButtonEvent(event: BMWRemoting.AVButtonEvent?) {

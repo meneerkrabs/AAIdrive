@@ -57,6 +57,11 @@
             android:layout_marginBottom="@dimen/pane_vertical_margin"
             android:text="@string/nav_hub_review" />
 
+        <Button android:id="@+id/driveAudio" android:text="@string/drive_audio_button"
+            style="?android:attr/borderlessButtonStyle" android:minHeight="48dp"
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:textAllCaps="false" />
+
         <LinearLayout android:id="@+id/liveMapPanel" android:orientation="vertical"
             android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone"
             android:layout_marginBottom="@dimen/pane_vertical_margin">

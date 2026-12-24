@@ -265,7 +265,7 @@ class MusicApp(val iDriveConnectionStatus: IDriveConnectionStatus, val securityA
 			val msg = "Received av_connectionGranted: handle=$handle connectionType=$connectionType"
 			Log.i(TAG, msg)
 			try {
-				avContext.av_connectionGranted()
+				avContext.av_connectionGranted(handle)
 			} catch (e: Exception) {
 				Log.e(TAG, "Received exception while handling av_connectionGranted", e)
 			}
@@ -275,7 +275,7 @@ class MusicApp(val iDriveConnectionStatus: IDriveConnectionStatus, val securityA
 			val msg = "Received av_connectionDeactivated: handle=$handle connectionType=$connectionType"
 			Log.i(TAG, msg)
 			try {
-				avContext.av_connectionDeactivated()
+				avContext.av_connectionDeactivated(handle)
 			} catch (e: Exception) {
 				Log.e(TAG, "Received exception while handling av_connectionDeactivated", e)
 			}

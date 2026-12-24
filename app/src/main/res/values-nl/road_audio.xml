@@ -1,0 +1,27 @@
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="MissingTranslation">
+    <string name="drive_audio_title">Geluid in de auto</string>
+    <string name="drive_audio_refresh">Vernieuwen</string>
+    <string name="drive_audio_button">Geluid en Spotify controleren</string>
+    <string name="drive_audio_bt">Bluetooth</string>
+    <string name="drive_audio_usb">USB-audio</string>
+    <string name="drive_audio_phone">telefoon</string>
+    <string name="drive_audio_unknown">onbekend</string>
+    <string name="drive_audio_other">andere uitvoer</string>
+    <string name="drive_audio_multi">meerdere uitgangen</string>
+    <string name="drive_audio_playing">speelt</string>
+    <string name="drive_audio_stopped">gestopt</string>
+    <string name="drive_audio_paused">gepauzeerd</string>
+    <string name="drive_audio_buffer">laden</string>
+    <string name="drive_audio_remote">ander afspeelapparaat</string>
+    <string name="drive_audio_nosession">geen sessie gevonden</string>
+    <string name="drive_audio_noaccess">status niet beschikbaar</string>
+    <string name="drive_audio_head">Verwachte uitvoer van Android</string>
+    <string name="drive_audio_details">Navigatiestem: %1$s\nMedia: %2$s\nSpotify: %3$s</string>
+    <string name="drive_audio_call">Tijdens een gesprek blijft de AAIdrive-stem stil.</string>
+    <string name="drive_audio_muted">Het mediavolume staat op nul.</string>
+    <string name="drive_audio_hint">Kies bij stilstand je auto als media-uitvoer op de telefoon. Zet Media-audio aan bij de Bluetooth-verbinding en kies de juiste telefoon in de auto. Bellen of USB-laden alleen is niet genoeg.</string>
+    <string name="drive_audio_nav">Google Maps en Waze regelen hun stem zelf. Controleer in die app of geluid via Bluetooth aanstaat.</string>
+    <string name="drive_audio_adjusted">Bij deze uitvoer probeert AAIdrive de volgende aanwijzing via media af te spelen.</string>
+    <string name="drive_audio_off">Gesproken aanwijzingen staan uit in AAIdrive.</string>
+    <string name="drive_audio_unavailable">Open de Bluetooth-instellingen op je telefoon.</string>
+</resources>

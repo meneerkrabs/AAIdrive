@@ -1,7 +1,8 @@
 package me.hufman.androidautoidrive.road
 
 import android.content.Context
-import android.media.AudioAttributes
+import android.os.Build
+import me.hufman.androidautoidrive.CarInformation
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
@@ -36,13 +37,9 @@ class RoadSpeech(context: Context, private val dutch: Boolean, private val onFai
 		if (closed) return
 		val tts = engine ?: return fail()
 		val configured = try {
-			// Navigation audio mixes with media. Never take media focus or change the output route.
-			val attributes = AudioAttributes.Builder()
-				.setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-				.setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
 			status == TextToSpeech.SUCCESS &&
 				tts.setLanguage(if (dutch) Locale.forLanguageTag("nl-NL") else Locale.UK) >= TextToSpeech.LANG_AVAILABLE &&
-				tts.setAudioAttributes(attributes) == TextToSpeech.SUCCESS &&
+				tts.setAudioAttributes(RoadAudio.attributes(RoadAudio.NAV)) == TextToSpeech.SUCCESS &&
 				tts.setOnUtteranceProgressListener(listener) == TextToSpeech.SUCCESS
 		} catch (_: RuntimeException) {
 			false
@@ -82,11 +79,20 @@ class RoadSpeech(context: Context, private val dutch: Boolean, private val onFai
 		}
 		if (active != null && p.leg > activeLeg) cancel()
 		val text = prompts.next(view, repeat) ?: return
+		val tts = engine ?: return fail()
+		val usage = RoadAudio.usage(CarInformation.isConnected, Build.VERSION.SDK_INT) {
+			RoadAudio.outputs(audio, it)
+		}
+		val configured = RoadAudio.applyUsage(usage) {
+			tts.setAudioAttributes(RoadAudio.attributes(it)) == TextToSpeech.SUCCESS
+		}
+		if (!configured) return fail()
+		if (audio.mode != AudioManager.MODE_NORMAL) return cancel()
 		val id = (++serial).toString()
 		active = id
 		activeLeg = p.leg
 		val result = try {
-			engine?.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
+			tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
 		} catch (_: RuntimeException) {
 			TextToSpeech.ERROR
 		}
