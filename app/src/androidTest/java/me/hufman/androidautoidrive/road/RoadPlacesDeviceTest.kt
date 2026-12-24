@@ -22,7 +22,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class RoadPlacesDeviceTest {
     @Test fun prefillAndRecreationStayIdleAndCancelDoesNotRemember() {
-        assumeTrue(Build.DEVICE.startsWith("emu"))
+        assumeTrue(Build.HARDWARE in setOf("ranchu", "goldfish"))
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val before = RoadPlaces(context).recent()
         val query = "52.09, 5.12"

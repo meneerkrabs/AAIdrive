@@ -46,11 +46,13 @@ class MusicController(val context: Context, val handler: Handler): CoroutineScop
 	var disableAutoswitchUntil = 0L
 	var lastConnectTime = 0L
 	var currentAppInfo: MusicAppInfo? = null
-	var currentAppController: MusicAppController? = null
+	@Volatile var currentAppController: MusicAppController? = null
 
 	var listener: Runnable? = null
-	@Volatile private var playbackSession = Any()
-	@Volatile var desiredPlayback = false  // if we should start playback as soon as connected
+	// The Handler may still have an old transport command when the car reconnects.
+	private class PlaybackRequest(val play: Boolean)
+	@Volatile private var playback = PlaybackRequest(false)
+	val desiredPlayback: Boolean get() = playback.play
 	var triggeredPlayback = false   // whether we have triggered playback on a fresh connection
 	var triggeredAttempts = 0     // only try to trigger playback a certain number of times
 
@@ -187,18 +189,17 @@ class MusicController(val context: Context, val handler: Handler): CoroutineScop
 	/* Controls */
 	// A provisional connection can be replaced before the queued media actions execute.
 	internal fun invalidatePlaybackRequests() {
-		playbackSession = Any()
-		desiredPlayback = false
+		playback = PlaybackRequest(false)
 	}
 
 	fun play() {
-		val session = playbackSession
-		desiredPlayback = true
+		val request = PlaybackRequest(true)
+		playback = request
 		asyncControl { controller ->
 			// some apps interrupt the audio when already playing during play()
-			if (session !== playbackSession) return@asyncControl
+			if (request !== playback) return@asyncControl
 			// Reading position can itself block on the old media session.
-			if (getPlaybackPosition().isPaused && session === playbackSession) {
+			if (controller.getPlaybackPosition().isPaused && request === playback) {
 				controller.play()
 			}
 		}
@@ -207,10 +208,12 @@ class MusicController(val context: Context, val handler: Handler): CoroutineScop
 		controller.playFromSearch(search)
 	}
 	fun pause() {
-		val session = playbackSession
-		desiredPlayback = false
+		// A late pause must never target another player that took over on the phone.
+		val owner = currentAppController
+		val request = PlaybackRequest(false)
+		playback = request
 		asyncControl { controller ->
-			if (session === playbackSession) controller.pause()
+			if (request === playback && controller === owner) controller.pause()
 		}
 	}
 	fun pauseSync() = withController { controller -> // all calls are already in the handler thread, don't go async

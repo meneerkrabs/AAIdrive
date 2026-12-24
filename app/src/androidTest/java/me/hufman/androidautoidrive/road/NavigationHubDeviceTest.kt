@@ -28,7 +28,7 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class NavigationHubDeviceTest {
     @Test fun readyDisplayDoesNotShowWaitingAndDestinationOpensForReview() {
-        assumeTrue(Build.VERSION.SDK_INT >= 34 && Build.DEVICE.startsWith("emu"))
+        assumeTrue(Build.VERSION.SDK_INT >= 34 && Build.HARDWARE in setOf("ranchu", "goldfish"))
         assumeTrue(MapFrames.owner == null && !RoadService.active && MapProjectionService.active.value != true)
         val inst = InstrumentationRegistry.getInstrumentation()
         val context = inst.targetContext

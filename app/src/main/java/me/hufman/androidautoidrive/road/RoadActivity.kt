@@ -42,6 +42,8 @@ class RoadActivity : AppCompatActivity() {
     private var spoken: String? = null
     private var placesLoading = false
     private var editing: RoadShortcut? = null
+    private var draft: String? = null
+    private var restoringDraft = false
     private var saved: SavedPlaces? = null
     private var placesGeneration = 0L
     private var pendingShortcut: Pair<RoadShortcut, RoadPlace>? = null
@@ -76,7 +78,13 @@ class RoadActivity : AppCompatActivity() {
         RoadAutoMap(this).bind(findViewById(R.id.roadAutoMap))
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.roadRoot)) { view, insets ->
             val safe = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            view.setPadding(safe.left, safe.top, safe.right, safe.bottom)
+            // Keep the scroll viewport itself outside the bars, not just its content.
+            val params = view.layoutParams as android.view.ViewGroup.MarginLayoutParams
+            if (params.leftMargin != safe.left || params.topMargin != safe.top ||
+                params.rightMargin != safe.right || params.bottomMargin != safe.bottom) {
+                params.setMargins(safe.left, safe.top, safe.right, safe.bottom)
+                view.layoutParams = params
+            }
             insets
         }
         input = findViewById(R.id.roadTarget)
@@ -84,6 +92,7 @@ class RoadActivity : AppCompatActivity() {
         listening = savedInstanceState?.getBoolean("listening") == true
         pendingExplore = savedInstanceState?.getBoolean("pendingExplore") == true
         editing = savedInstanceState?.getString("editing")?.let { RoadShortcut.valueOf(it) }
+        draft = savedInstanceState?.getString("routeDraft")
         // Neither the assistant handoff nor view-state restoration is a search request.
         if (savedInstanceState == null) input.setText(intent.getStringExtra("destination").orEmpty())
         confirmation = RoadConfirmation(this, { answer?.invoke(it) }, {
@@ -158,7 +167,7 @@ class RoadActivity : AppCompatActivity() {
             listening = false
             confirmed = null
             pendingExplore = false
-            search(Search.SUGGEST)
+            if (!restoringDraft) search(Search.SUGGEST)
         }
     }
 
@@ -364,8 +373,18 @@ class RoadActivity : AppCompatActivity() {
     }
 
     private fun edit(key: RoadShortcut?) {
+        resetSearch()
+        if (editing == null && key != null) draft = input.text.toString()
+        val text = if (key == null) draft.orEmpty() else ""
+        if (key == null) draft = null
         editing = key
-        input.text.clear()
+        restoringDraft = true
+        try {
+            input.setText(text)
+            input.setSelection(text.length)
+        } finally {
+            restoringDraft = false
+        }
         input.error = null
         renderPlaces()
         input.requestFocus()
@@ -451,6 +470,7 @@ class RoadActivity : AppCompatActivity() {
         outState.putBoolean("listening", listening)
         outState.putBoolean("pendingExplore", pendingExplore)
         outState.putString("editing", editing?.name)
+        draft?.let { outState.putString("routeDraft", it) }
         super.onSaveInstanceState(outState)
     }
 

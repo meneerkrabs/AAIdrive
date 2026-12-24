@@ -28,7 +28,7 @@ class RoadDeviceTest {
     }
 
     @Test fun assistantHandsOffOnlyToDestinationField() {
-        assumeTrue(Build.DEVICE.startsWith("emu"))
+        assumeTrue(Build.HARDWARE in setOf("ranchu", "goldfish"))
         val intent = android.content.Intent("android.intent.action.NAVIGATE", android.net.Uri.parse("geo:0,0?q=Utrecht+Centraal&mode=d"))
             .setPackage(context.packageName).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         val target = context.packageManager.resolveActivity(intent, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)
@@ -41,7 +41,7 @@ class RoadDeviceTest {
     }
 
     @Test fun permissionPendingSurvivesRecreation() {
-        assumeTrue(Build.DEVICE.startsWith("emu"))
+        assumeTrue(Build.HARDWARE in setOf("ranchu", "goldfish"))
         val pending = RoadActivity::class.java.getDeclaredField("confirmed").apply { isAccessible = true }
         val point = me.hufman.androidautoidrive.drive.RoutePoint(52.09, 5.12)
         ActivityScenario.launch(RoadActivity::class.java).use { scenario ->
@@ -52,7 +52,7 @@ class RoadDeviceTest {
     }
 
     @Test fun connectionOffersUsbHelpAndNavigationNeverAutoStarts() {
-        assumeTrue(Build.DEVICE.startsWith("emu"))
+        assumeTrue(Build.HARDWARE in setOf("ranchu", "goldfish"))
         AppSettings.saveSetting(context, AppSettings.KEYS.FIRST_START_DONE, "true")
         ActivityScenario.launch(NavHostActivity::class.java).use { scenario ->
             scenario.onActivity {

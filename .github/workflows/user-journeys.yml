@@ -1,0 +1,128 @@
+name: AAIdrive+ user journeys
+on:
+  push:
+    branches: [main, 'ci/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: journeys-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+
+env:
+  AndroidAutoIdrive_SpotifyApiKey: 'unset'
+
+jobs:
+  assemble:
+    if: github.repository == 'meneerkrabs/AAIdrive'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check test runner and inputs
+        run: |
+          python3 -B .github/scripts/test_journeys.py
+          bash -e .github/actions/download-externals-action/download.sh
+          (cd external && sha256sum --check dependencies.sha256)
+      - name: Build matching app and test APKs once
+        run: |
+          CI=false ./gradlew --no-daemon --max-workers=2 -PdriveDeviceTests=true :app:assembleNomapNonalyticsFullDebug :app:assembleNomapNonalyticsFullDebugAndroidTest
+          mkdir bundle
+          cp app/build/outputs/apk/nomapNonalyticsFull/debug/*.apk bundle/app.apk
+          cp app/build/outputs/apk/androidTest/nomapNonalyticsFull/debug/*.apk bundle/test.apk
+          (cd bundle && sha256sum app.apk test.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: journeys-apks
+          path: bundle/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+  playback-and-unit:
+    if: github.repository == 'meneerkrabs/AAIdrive'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run unit suite including delayed car events
+        run: |
+          bash -e .github/actions/download-externals-action/download.sh
+          (cd external && sha256sum --check dependencies.sha256)
+          ./gradlew --no-daemon --max-workers=2 :app:testNomapNonalyticsFullDebugUnitTest
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: journey-unit-results
+          path: app/build/test-results/testNomapNonalyticsFullDebugUnitTest/TEST-*.xml
+          if-no-files-found: error
+          retention-days: 7
+
+  driver:
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - api: 29
+            abi: x86
+          - api: 34
+            abi: x86_64
+          - api: 35
+            abi: x86_64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: journeys-apks
+          path: ${{ runner.temp }}/journey-input
+      - name: Verify inputs and enable KVM
+        run: |
+          (cd "$RUNNER_TEMP/journey-input" && sha256sum --check SHA256SUMS)
+          sudo chown "$(id -un)" /dev/kvm
+      - name: Exercise the running app, navigation, audio and updates
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: ${{ matrix.api }}
+          arch: ${{ matrix.abi }}
+          target: default
+          profile: pixel_2
+          avd-name: ci-journey
+          disable-animations: true
+          emulator-port: 5554
+          script: python3 -B .github/scripts/journeys.py emulator-5554 ${{ matrix.api }} ${{ runner.temp }}/journey-input ${{ runner.temp }}/journey-report
+      - name: Report executed cases
+        if: always()
+        run: |
+          jq -er '"API \(.sdk) complete=\(.complete): \(.passed|length) passed. Failed groups: \(.failed|keys|join(", "))"' "$RUNNER_TEMP/journey-report/result.json" >> "$GITHUB_STEP_SUMMARY"
+          jq -e '.complete == true and (.failed | length == 0)' "$RUNNER_TEMP/journey-report/result.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: driver-api-${{ matrix.api }}
+          path: ${{ runner.temp }}/journey-report/
+          retention-days: 7
+          if-no-files-found: error

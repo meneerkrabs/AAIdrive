@@ -44,7 +44,7 @@ class LiveMapStatusDeviceTest {
 	}
 
 	@Test fun showsConnectionStateBeforeConsent() {
-		assumeTrue(Build.VERSION.SDK_INT >= 34 && Build.DEVICE.startsWith("emu"))
+		assumeTrue(Build.VERSION.SDK_INT >= 34 && Build.HARDWARE in setOf("ranchu", "goldfish"))
 		val inst = InstrumentationRegistry.getInstrumentation()
 		markFirstStartDone(inst.targetContext)
 		ActivityScenario.launch(NavHostActivity::class.java).use { scenario ->

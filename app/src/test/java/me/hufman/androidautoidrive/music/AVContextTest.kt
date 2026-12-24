@@ -386,6 +386,73 @@ class AVContextTest {
 		verify(player).play()
 	}
 
+	private fun withQueuedPlayback(test: (MusicController, AVContextHandler, () -> Unit) -> Unit) {
+		val ctx = mock<Context>()
+		val sessions = mock<android.media.session.MediaSessionManager>()
+		whenever(ctx.getSystemService(android.media.session.MediaSessionManager::class.java)) doReturn sessions
+		val handler = mock<android.os.Handler>()
+		val pending = ArrayList<Runnable>()
+		whenever(handler.post(any())) doAnswer { pending.add(it.getArgument(0)) }
+		val actual = MusicController(ctx, handler)
+		val mode = mock<MusicAppMode> { on { shouldRequestAudioContext() } doReturn true }
+		val av = AVContextHandler(iDriveConnectionStatus, MockBMWRemotingServer(), actual, graphicsHelpers, mode)
+		whenever(iDriveConnectionStatus.instanceId) doReturn 9
+		av.createAvHandle()
+		av.av_connectionGranted(0)
+		test(actual, av) { while (pending.isNotEmpty()) pending.removeAt(0).run() }
+	}
+
+	@Test fun queuedDeactivationMustNotPauseAnotherAppStartedOnThePhone() = withQueuedPlayback { actual, av, drain ->
+		val spotify = mock<me.hufman.androidautoidrive.music.controllers.MusicAppController> {
+			on { getPlaybackPosition() } doReturn PlaybackPosition(true, false, 0, 0, 0)
+		}
+		actual.currentAppController = spotify
+		av.av_requestPlayerState(0, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY)
+		drain()
+		verify(spotify).play()
+
+		av.av_connectionDeactivated(0)
+		// The phone switches to a podcast before the car's pause reaches the handler.
+		val podcast = mock<me.hufman.androidautoidrive.music.controllers.MusicAppController>()
+		actual.currentAppController = podcast
+		drain()
+		verify(podcast, never()).pause()
+	}
+
+	@Test fun explicitPauseStillStopsTheCurrentPlayerExactlyOnce() = withQueuedPlayback { actual, av, drain ->
+		val player = mock<me.hufman.androidautoidrive.music.controllers.MusicAppController>()
+		actual.currentAppController = player
+		av.av_requestPlayerState(0, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PAUSE)
+		drain()
+		verify(player).pause()
+	}
+
+	@Test fun rapidPlayThenPauseDoesNotBrieflyRestartThePlayer() = withQueuedPlayback { actual, av, drain ->
+		val player = mock<me.hufman.androidautoidrive.music.controllers.MusicAppController> {
+			on { getPlaybackPosition() } doReturn PlaybackPosition(true, false, 0, 0, 0)
+		}
+		actual.currentAppController = player
+		av.av_requestPlayerState(0, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY)
+		av.av_requestPlayerState(0, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PAUSE)
+		drain()
+		verify(player, never()).play()
+		verify(player).pause()
+		assertEquals(false, actual.desiredPlayback)
+	}
+
+	@Test fun quickRegrantAndPlayMustNotInterruptOngoingPlayback() = withQueuedPlayback { actual, av, drain ->
+		// Media session status still reports playing until the app processes transport commands.
+		val player = mock<me.hufman.androidautoidrive.music.controllers.MusicAppController> {
+			on { getPlaybackPosition() } doReturn PlaybackPosition(false, false, 0, 0, 0)
+		}
+		actual.currentAppController = player
+		av.av_connectionDeactivated(0)
+		av.av_connectionGranted(0)
+		av.av_requestPlayerState(0, entertainment, BMWRemoting.AVPlayerState.AV_PLAYERSTATE_PLAY)
+		drain()
+		verify(player, never()).pause()
+	}
+
 	@Test fun foreignDeactivationMustNotPauseSpotify() {
 		val client = playingSpotify()
 		client.av_connectionDeactivated(7, entertainment)
